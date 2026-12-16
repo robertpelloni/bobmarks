@@ -2,12 +2,17 @@ package api
 
 import (
 	"bobbybookmarks/internal/database"
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gofiber/fiber/v2"
 )
 
 // --- Slice 3a: merge-on-recapture -------------------------------------------
@@ -165,5 +170,93 @@ func TestLinkCheckRunAndClassification(t *testing.T) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// --- Slice 3c: browser-bookmark sync -------------------------------------------
+
+func doSync(t *testing.T, app *fiber.App, html string, fields map[string]string) (int, map[string]interface{}) {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "bookmarks.html")
+	if err != nil {
+		t.Fatalf("form file: %v", err)
+	}
+	if _, err := fw.Write([]byte(html)); err != nil {
+		t.Fatalf("write form: %v", err)
+	}
+	for k, v := range fields {
+		_ = mw.WriteField(k, v)
+	}
+	mw.Close()
+	req := httptest.NewRequest("POST", "/api/sync/netscape", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("sync request: %v", err)
+	}
+	defer resp.Body.Close()
+	var out map[string]interface{}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode sync response: %v", err)
+	}
+	return resp.StatusCode, out
+}
+
+const syncFileA = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+<DT><A HREF="https://a.example/1">One</A>
+<DT><A HREF="https://a.example/2">Two</A>
+<DT><A HREF="https://a.example/3">Three</A>
+</DL><p>`
+
+const syncFileB = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+<DT><A HREF="https://a.example/2">Two</A>
+<DT><A HREF="https://a.example/4">Four</A>
+</DL><p>`
+
+func TestSyncReconcileDryRunArchiveRevive(t *testing.T) {
+	app := setupSlice2App(t)
+
+	// Seed the library by importing file A through the sync endpoint itself.
+	code, out := doSync(t, app, syncFileA, nil)
+	if code != 200 || out["added"] != float64(3) {
+		t.Fatalf("seed sync: code=%d out=%v", code, out)
+	}
+
+	// Dry-run against file B: 1 added, 1 present, 2 missing — and NO writes.
+	code, out = doSync(t, app, syncFileB, map[string]string{"dry_run": "1"})
+	if code != 200 || out["added"] != float64(1) || out["present"] != float64(1) || out["missing"] != float64(2) {
+		t.Fatalf("dry-run counts: code=%d out=%v", code, out)
+	}
+	_, list := doJSON(t, app, "GET", "/api/bookmarks?per_page=50", "")
+	if list["total"] != float64(3) {
+		t.Fatalf("dry-run must not write; total=%v", list["total"])
+	}
+
+	// Apply with on_missing=archive: u4 added, u1+u3 archived (not deleted).
+	code, out = doSync(t, app, syncFileB, map[string]string{"on_missing": "archive"})
+	if code != 200 || out["added"] != float64(1) || out["missing_archived"] != float64(2) {
+		t.Fatalf("apply sync: code=%d out=%v", code, out)
+	}
+	_, list = doJSON(t, app, "GET", "/api/bookmarks?per_page=50", "")
+	if list["total"] != float64(2) {
+		t.Fatalf("after archive, visible total should be 2, got %v", list["total"])
+	}
+	_, listAll := doJSON(t, app, "GET", "/api/bookmarks?per_page=50&archived=1", "")
+	if listAll["total"] != float64(4) {
+		t.Fatalf("archived=1 should show all 4, got %v", listAll["total"])
+	}
+
+	// Syncing file A again revives u1+u3; u4 becomes missing but is kept.
+	code, out = doSync(t, app, syncFileA, nil)
+	if code != 200 || out["revived"] != float64(2) || out["missing"] != float64(1) {
+		t.Fatalf("revive sync: code=%d out=%v", code, out)
+	}
+	_, list = doJSON(t, app, "GET", "/api/bookmarks?per_page=50", "")
+	if list["total"] != float64(4) {
+		t.Fatalf("after revive, visible total should be 4, got %v", list["total"])
 	}
 }

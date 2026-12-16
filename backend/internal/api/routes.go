@@ -36,6 +36,7 @@ func RegisterRoutes(app *fiber.App) {
 	api.Get("/bookmarks/:id/highlights", listHighlights)
 	api.Post("/bookmarks/:id/highlights", createHighlight)
 	api.Delete("/highlights/:id", deleteHighlight)
+	api.Post("/sync/netscape", syncBookmarks)
 	api.Post("/linkcheck/start", startLinkCheck)
 	api.Get("/linkcheck/status", linkCheckStatus)
 	api.Get("/linkcheck/dead", listDeadLinks)
@@ -218,6 +219,7 @@ func getAnalyticsCategories(c *fiber.Ctx) error {
 		query = `
 			SELECT COALESCE(NULLIF(TRIM(category), ''), 'Uncategorized') AS name, COUNT(*) AS value
 			FROM bookmarks
+			WHERE COALESCE(archived, 0) = 0
 			GROUP BY name
 			ORDER BY value DESC
 			LIMIT 25`
@@ -245,7 +247,7 @@ func getAnalyticsTags(c *fiber.Ctx) error {
 	var rawTags []string
 	var err error
 	if database.IsBorgSchema {
-		err = database.DB.Select(&rawTags, "SELECT tags FROM bookmarks WHERE tags IS NOT NULL AND tags != '' LIMIT 3000")
+		err = database.DB.Select(&rawTags, "SELECT tags FROM bookmarks WHERE tags IS NOT NULL AND tags != '' AND COALESCE(archived, 0) = 0 LIMIT 3000")
 	} else {
 		err = database.DB.Select(&rawTags, "SELECT tags FROM bookmarks WHERE tags IS NOT NULL AND tags != '' AND is_duplicate = 0 LIMIT 3000")
 	}
@@ -464,6 +466,9 @@ func getBookmarks(c *fiber.Ctx) error {
 	if database.IsBorgSchema {
 		where := " WHERE 1=1"
 		args := []interface{}{}
+		if c.Query("archived") != "1" {
+			where += " AND COALESCE(archived, 0) = 0"
+		}
 		if q != "" {
 			like := "%" + q + "%"
 			where += " AND (url LIKE ? OR short_description LIKE ? OR long_description LIKE ? OR category LIKE ? OR tags LIKE ?)"
@@ -487,6 +492,9 @@ func getBookmarks(c *fiber.Ctx) error {
 	} else {
 		where := " WHERE 1=1"
 		args := []interface{}{}
+		if c.Query("archived") != "1" {
+			where += " AND COALESCE(archived, 0) = 0"
+		}
 		if q != "" {
 			like := "%" + q + "%"
 			where += " AND (url LIKE ? OR page_title LIKE ? OR page_description LIKE ?)"

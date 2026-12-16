@@ -106,6 +106,36 @@ function Manager() {
   const [lc, setLc] = useState<any>(null);
   const [deadMode, setDeadMode] = useState(false);
   const [deadRows, setDeadRows] = useState<any[]>([]);
+  const syncFileRef = useRef<HTMLInputElement>(null);
+  const [syncFile, setSyncFile] = useState<File | null>(null);
+  const [syncPreview, setSyncPreview] = useState<any>(null);
+  const [syncArchive, setSyncArchive] = useState(false);
+  const [syncMsg, setSyncMsg] = useState("");
+
+  async function runSync(dryRun: boolean) {
+    if (!syncFile) return;
+    const fd = new FormData();
+    fd.append("file", syncFile);
+    if (dryRun) fd.append("dry_run", "1");
+    if (!dryRun && syncArchive) fd.append("on_missing", "archive");
+    setSyncMsg("");
+    try {
+      const r = await fetch("/api/sync/netscape", { method: "POST", body: fd });
+      const out = await r.json();
+      if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
+      if (dryRun) {
+        setSyncPreview(out);
+      } else {
+        setSyncPreview(null);
+        setSyncMsg(`Sync applied: ${out.added} added · ${out.revived} revived · ${out.present} already present · ${out.missing_archived} archived as missing.`);
+        setPage(1);
+        await loadFacets();
+        await loadBookmarks();
+      }
+    } catch (e: any) {
+      setSyncMsg(`Sync failed: ${e.message || e}`);
+    }
+  }
 
   async function pollLinkCheck() {
     for (;;) {
@@ -331,6 +361,33 @@ function Manager() {
           <a href="/api/export/netscape" className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700">Export (.html)</a>
           <a href="/api/export/json" className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700">Export (.json)</a>
           {importMsg && <span className="text-slate-400">{importMsg}</span>}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 mb-4 text-sm">
+          <label className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer hover:bg-slate-700">
+            {syncFile ? `Sync file: ${syncFile.name}` : "Choose browser export to sync…"}
+            <input ref={syncFileRef} type="file" accept=".html,.htm" className="hidden"
+              onChange={(e) => { setSyncFile(e.target.files?.[0] || null); setSyncPreview(null); }} />
+          </label>
+          <button onClick={() => runSync(true)} disabled={!syncFile}
+            className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 disabled:opacity-40">
+            Preview sync
+          </button>
+          {syncPreview && (
+            <>
+              <span className="text-slate-300">
+                Would add {syncPreview.added} · revive {syncPreview.revived} · {syncPreview.present} present · {syncPreview.missing} in your library but not in this file
+              </span>
+              <label className="flex items-center gap-1.5 text-slate-300">
+                <input type="checkbox" checked={syncArchive} onChange={(e) => setSyncArchive(e.target.checked)} />
+                Archive the missing ones
+              </label>
+              <button onClick={() => runSync(false)} className="px-3 py-2 rounded-lg bg-cyan-600 text-white font-bold hover:bg-cyan-500">
+                Apply sync
+              </button>
+            </>
+          )}
+          {syncMsg && <span className="text-slate-400">{syncMsg}</span>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 mb-4 text-sm">

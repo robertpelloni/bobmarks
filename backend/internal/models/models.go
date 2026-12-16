@@ -25,6 +25,7 @@ type Bookmark struct {
 	MainFeatures     string     `db:"main_features" json:"main_features,omitempty"`
 	ResearchLevel    string     `db:"research_level" json:"research_level,omitempty"`
 	InnovationScore  int        `db:"innovation_score" json:"innovation_score"`
+	Archived         int        `db:"archived" json:"archived,omitempty"`
 }
 
 type Tag struct {

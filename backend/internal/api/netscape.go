@@ -145,6 +145,35 @@ func ensureImportSessionsTable() {
 }
 
 // POST /api/import/netscape — multipart file field "file", or a raw HTML body.
+// orgForEntry maps a parsed Netscape entry to (collection, tags): the
+// top-level folder is the collection; deeper folders and the Firefox TAGS
+// attribute become tags. Shared by import (slice 1) and sync (slice 3c).
+func orgForEntry(e netscapeEntry) (string, []string) {
+	path := stripPseudoRoot(e.FolderPath)
+	category := "Imported"
+	if len(path) > 0 && path[0] != "" {
+		category = path[0]
+	}
+	tagSet := []string{}
+	seenTag := map[string]bool{}
+	addTag := func(t string) {
+		t = strings.TrimSpace(t)
+		if t != "" && !seenTag[strings.ToLower(t)] {
+			seenTag[strings.ToLower(t)] = true
+			tagSet = append(tagSet, t)
+		}
+	}
+	if len(path) > 1 {
+		for _, f := range path[1:] {
+			addTag(f)
+		}
+	}
+	for _, t := range e.AttrTags {
+		addTag(t)
+	}
+	return category, tagSet
+}
+
 func importNetscape(c *fiber.Ctx) error {
 	var reader io.Reader
 	sourceName := "netscape-import"
@@ -200,28 +229,7 @@ func importNetscape(c *fiber.Ctx) error {
 		}
 		seen[e.URL] = true
 
-		path := stripPseudoRoot(e.FolderPath)
-		category := "Imported"
-		if len(path) > 0 && path[0] != "" {
-			category = path[0]
-		}
-		tagSet := []string{}
-		seenTag := map[string]bool{}
-		addTag := func(t string) {
-			t = strings.TrimSpace(t)
-			if t != "" && !seenTag[strings.ToLower(t)] {
-				seenTag[strings.ToLower(t)] = true
-				tagSet = append(tagSet, t)
-			}
-		}
-		if len(path) > 1 {
-			for _, f := range path[1:] {
-				addTag(f)
-			}
-		}
-		for _, t := range e.AttrTags {
-			addTag(t)
-		}
+		category, tagSet := orgForEntry(e)
 
 		created := time.Now()
 		if e.AddDate > 0 {
@@ -277,18 +285,22 @@ func importNetscape(c *fiber.Ctx) error {
 	})
 }
 
-func loadAllBookmarks() ([]models.Bookmark, error) {
+func loadAllBookmarks(includeArchived bool) ([]models.Bookmark, error) {
 	var bookmarks []models.Bookmark
 	var err error
+	archivedWhere := " WHERE COALESCE(archived, 0) = 0"
+	if includeArchived {
+		archivedWhere = ""
+	}
 	if database.IsBorgSchema {
-		err = database.DB.Select(&bookmarks, borgBookmarkProjection+" ORDER BY category ASC, id ASC")
+		err = database.DB.Select(&bookmarks, borgBookmarkProjection+archivedWhere+" ORDER BY category ASC, id ASC")
 		if err == nil {
 			for i := range bookmarks {
 				normalizeBorgBookmark(&bookmarks[i])
 			}
 		}
 	} else {
-		err = database.DB.Select(&bookmarks, "SELECT * FROM bookmarks ORDER BY id ASC")
+		err = database.DB.Select(&bookmarks, "SELECT * FROM bookmarks"+archivedWhere+" ORDER BY id ASC")
 	}
 	if bookmarks == nil {
 		bookmarks = []models.Bookmark{}
@@ -393,7 +405,7 @@ func splitCSV(s string) []string {
 
 // GET /api/export/netscape
 func exportNetscape(c *fiber.Ctx) error {
-	bookmarks, err := loadAllBookmarks()
+	bookmarks, err := loadAllBookmarks(c.Query("archived") == "1")
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -404,7 +416,7 @@ func exportNetscape(c *fiber.Ctx) error {
 
 // GET /api/export/json — manager-shaped export (stable field names for tools).
 func exportJSON(c *fiber.Ctx) error {
-	bookmarks, err := loadAllBookmarks()
+	bookmarks, err := loadAllBookmarks(c.Query("archived") == "1")
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}

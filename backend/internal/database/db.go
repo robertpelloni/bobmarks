@@ -167,5 +167,8 @@ func EnsureSchema() {
 		error TEXT,
 		checked_at DATETIME
 	);`
+	// Slice 3c: sync archive flag on existing databases (no-op error when
+	// the column already exists).
+	_, _ = DB.Exec("ALTER TABLE bookmarks ADD COLUMN archived INTEGER DEFAULT 0")
 	DB.MustExec(auxSchema)
 }
