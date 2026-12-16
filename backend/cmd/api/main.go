@@ -15,7 +15,10 @@ import (
 func main() {
 	database.InitDB()
 	database.EnsureSchema()
-	app := fiber.New()
+	// 64 MB body limit: a full Netscape export of a large library (the
+	// 10.8k-bookmark corpus exports to ~5 MB) must fit through the
+	// import/sync uploads; Fiber's 4 MB default rejects them.
+	app := fiber.New(fiber.Config{BodyLimit: 64 << 20})
 	app.Use(cors.New())
 
 	api.RegisterRoutes(app)
