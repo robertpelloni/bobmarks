@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.6.0] - 2026-12-16 — Raindrop migration support
+### Added
+- **Raindrop CSV enrichment** (`POST /api/import/raindrop`): Raindrop's Netscape HTML export drops the excerpt entirely (verified against a real 4,286-entry export — no `<DD>`, no description attribute), so a Raindrop migration is two steps: import the HTML on the standard Netscape path, then run this endpoint with the CSV to fill each imported bookmark's long description from its excerpt (plus note, when present). Fill-only-if-empty merge semantics; workspace-scoped; an optional `urls` allowlist file restricts enrichment to exactly the URLs a preceding import created. Recorded in import_sessions as `raindrop-enrich`. (In the reference export, note and highlights were empty for all rows and favorite was never true; cover images have no bobmarks field and are not preserved — see the migration report.)
+
 ## [v1.5.0] - 2026-12-16 — build slice 3: recapture merge, link health, sync, workspaces
 ### Added
 - **Merge-on-recapture (3a)**: re-capturing a known URL fills empty fields, unions tags, adopts a real collection over the default, and files selections as highlights — curated text is never overwritten. Responses distinguish `merged` (with `merged_fields`) from a plain `exists`.

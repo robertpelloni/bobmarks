@@ -43,6 +43,7 @@ func RegisterRoutes(app *fiber.App) {
 	api.Get("/bookmarks/:id/highlights", listHighlights)
 	api.Post("/bookmarks/:id/highlights", createHighlight)
 	api.Delete("/highlights/:id", deleteHighlight)
+	api.Post("/import/raindrop", enrichFromRaindrop)
 	api.Post("/sync/netscape", syncBookmarks)
 	api.Post("/linkcheck/start", startLinkCheck)
 	api.Get("/linkcheck/status", linkCheckStatus)

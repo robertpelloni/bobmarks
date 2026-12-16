@@ -174,6 +174,68 @@ func TestLinkCheckRunAndClassification(t *testing.T) {
 	}
 }
 
+// --- Raindrop CSV enrichment -----------------------------------------------------
+
+const raindropCSV = `id,title,note,excerpt,url,folder,tags,created,cover,highlights,favorite
+1,One,,The excerpt for one.,https://rd.example/1,Folder,,2025-01-01T00:00:00.000Z,,,false
+2,Two,,The excerpt for two.,https://rd.example/2,Folder,,2025-01-01T00:00:00.000Z,,,false
+3,Three,,The excerpt for three.,https://rd.example/3,Folder,,2025-01-01T00:00:00.000Z,,,false
+`
+
+func doRaindrop(t *testing.T, app *fiber.App, csvContent string, allowlist string) (int, map[string]interface{}) {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, _ := mw.CreateFormFile("file", "raindrop.csv")
+	fmt.Fprint(fw, csvContent)
+	if allowlist != "" {
+		uw, _ := mw.CreateFormFile("urls", "urls.txt")
+		fmt.Fprint(uw, allowlist)
+	}
+	mw.Close()
+	req := httptest.NewRequest("POST", "/api/import/raindrop", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("raindrop request: %v", err)
+	}
+	defer resp.Body.Close()
+	var out map[string]interface{}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode raindrop response: %v", err)
+	}
+	return resp.StatusCode, out
+}
+
+func TestRaindropEnrichFillOnlyAndScope(t *testing.T) {
+	app := setupSlice2App(t)
+	seedBookmark(t, "https://rd.example/1", "T", "One", "")     // empty long desc -> fills
+	seedBookmark(t, "https://rd.example/2", "T", "Two", "keep") // placeholder; set long below
+	// rd.example/2 gets a real long_description so it must be skipped as filled.
+	if _, err := database.DB.Exec("UPDATE bookmarks SET long_description = 'Already curated' WHERE url = 'https://rd.example/2'"); err != nil {
+		t.Fatalf("seed long desc: %v", err)
+	}
+	// rd.example/3 is NOT in the library -> skipped_missing without allowlist,
+	// skipped_scope with an allowlist that excludes a present one.
+
+	code, out := doRaindrop(t, app, raindropCSV, "")
+	if code != 200 || out["filled"] != float64(1) || out["skipped_filled"] != float64(1) || out["skipped_missing"] != float64(1) {
+		t.Fatalf("enrich counts: code=%d out=%v", code, out)
+	}
+	var long1 string
+	_ = database.DB.Get(&long1, "SELECT long_description FROM bookmarks WHERE url = 'https://rd.example/1'")
+	if long1 != "The excerpt for one." {
+		t.Fatalf("excerpt not filled: %q", long1)
+	}
+
+	// With an allowlist naming only the missing URL, present rows are
+	// out of scope entirely.
+	code, out = doRaindrop(t, app, raindropCSV, "https://rd.example/3\n")
+	if code != 200 || out["skipped_scope"] != float64(2) || out["skipped_missing"] != float64(1) || out["filled"] != float64(0) {
+		t.Fatalf("allowlist scoping: code=%d out=%v", code, out)
+	}
+}
+
 // --- Slice 3d: workspaces + bearer-key auth -------------------------------------
 
 func doReq(t *testing.T, app *fiber.App, method, path, body string, headers map[string]string) (int, map[string]interface{}) {
