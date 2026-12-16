@@ -1,0 +1,443 @@
+package api
+
+import (
+	"bobbybookmarks/internal/database"
+	"bobbybookmarks/internal/models"
+	"fmt"
+	"html"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+)
+
+// ---------------------------------------------------------------------------
+// Netscape bookmark-file import/export (bobmarks build slice 1, Dec 16 2026).
+//
+// Import: the de-facto standard bookmark HTML every browser exports.
+// Folder paths become organization: the top-level folder is the bookmark's
+// category (collection), deeper folders and the Firefox TAGS attribute become
+// tags. Dedupe is on URL, against both the database and the file itself.
+// Every import is accounted in import_sessions.
+//
+// Export: the full corpus back out as Netscape HTML (grouped by category) or
+// as manager-shaped JSON, so leaving bobmarks is always one click — the same
+// round-trip the charter promises.
+// ---------------------------------------------------------------------------
+
+type netscapeEntry struct {
+	URL         string
+	Title       string
+	Description string
+	AddDate     int64 // unix seconds, 0 when absent
+	FolderPath  []string
+	AttrTags    []string
+}
+
+var (
+	nsTokenRe = regexp.MustCompile(`(?is)</DL\s*>|<DL\b[^>]*>|<H3\b[^>]*>(.*?)</H3\s*>|<A\b([^>]*)>(.*?)</A\s*>|<DD>([^\r\n<]*)`)
+	nsHrefRe  = regexp.MustCompile(`(?i)HREF\s*=\s*"([^"]*)"`)
+	nsAddRe   = regexp.MustCompile(`(?i)ADD_DATE\s*=\s*"(\d+)"`)
+	nsTagsRe  = regexp.MustCompile(`(?i)TAGS\s*=\s*"([^"]*)"`)
+)
+
+// parseNetscapeBookmarks reads the Netscape bookmark-file format (the export
+// format of Chrome, Firefox, Edge, Safari and every manager in the category).
+func parseNetscapeBookmarks(r io.Reader) ([]netscapeEntry, error) {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	doc := string(raw)
+	var entries []netscapeEntry
+	var stack []string
+	pendingFolder := ""
+	lastEntry := -1
+
+	for _, m := range nsTokenRe.FindAllStringSubmatch(doc, -1) {
+		tok := m[0]
+		lower := strings.ToLower(tok)
+		switch {
+		case strings.HasPrefix(lower, "</dl"):
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		case strings.HasPrefix(lower, "<dl"):
+			if pendingFolder != "" {
+				stack = append(stack, pendingFolder)
+				pendingFolder = ""
+			}
+		case strings.HasPrefix(lower, "<h3"):
+			pendingFolder = cleanNSName(m[1])
+		case strings.HasPrefix(lower, "<a"):
+			attrs := m[2]
+			hrefM := nsHrefRe.FindStringSubmatch(attrs)
+			if hrefM == nil {
+				continue
+			}
+			e := netscapeEntry{
+				URL:        html.UnescapeString(hrefM[1]),
+				Title:      cleanNSName(m[3]),
+				FolderPath: append([]string{}, stack...),
+			}
+			if am := nsAddRe.FindStringSubmatch(attrs); am != nil {
+				e.AddDate, _ = strconv.ParseInt(am[1], 10, 64)
+			}
+			if tm := nsTagsRe.FindStringSubmatch(attrs); tm != nil {
+				for _, t := range strings.Split(html.UnescapeString(tm[1]), ",") {
+					if t = strings.TrimSpace(t); t != "" {
+						e.AttrTags = append(e.AttrTags, t)
+					}
+				}
+			}
+			entries = append(entries, e)
+			lastEntry = len(entries) - 1
+		case strings.HasPrefix(lower, "<dd"):
+			if lastEntry >= 0 {
+				entries[lastEntry].Description = strings.TrimSpace(html.UnescapeString(m[4]))
+			}
+		}
+	}
+	return entries, nil
+}
+
+func cleanNSName(s string) string {
+	// Folder and title bodies may carry nested inline tags in the wild.
+	tagRe := regexp.MustCompile(`<[^>]*>`)
+	return strings.TrimSpace(html.UnescapeString(tagRe.ReplaceAllString(s, "")))
+}
+
+// Browser exports wrap everything in a chrome-level pseudo-root folder
+// ("Bookmarks Bar", "Bookmarks Toolbar", ...). Those are containers, not
+// collections — strip one leading pseudo-root so the first real folder
+// becomes the category.
+var nsPseudoRoots = map[string]bool{
+	"bookmarks bar":      true,
+	"other bookmarks":    true,
+	"mobile bookmarks":   true,
+	"bookmarks toolbar":  true,
+	"bookmarks menu":     true,
+	"favorites bar":      true,
+	"other favorites":    true,
+	"mobile favorites":   true,
+}
+
+func stripPseudoRoot(path []string) []string {
+	if len(path) > 0 && nsPseudoRoots[strings.ToLower(strings.TrimSpace(path[0]))] {
+		return path[1:]
+	}
+	return path
+}
+
+func ensureImportSessionsTable() {
+	_, _ = database.DB.Exec(`CREATE TABLE IF NOT EXISTS import_sessions (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		source_type VARCHAR(50),
+		source_name VARCHAR(255),
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		total_count INTEGER,
+		imported_count INTEGER,
+		duplicate_count INTEGER
+	)`)
+}
+
+// POST /api/import/netscape — multipart file field "file", or a raw HTML body.
+func importNetscape(c *fiber.Ctx) error {
+	var reader io.Reader
+	sourceName := "netscape-import"
+
+	if fh, err := c.FormFile("file"); err == nil {
+		f, err := fh.Open()
+		if err != nil {
+			return c.Status(400).JSON(fiber.Map{"error": "cannot read uploaded file"})
+		}
+		defer f.Close()
+		reader = f
+		sourceName = fh.Filename
+	} else {
+		body := c.Body()
+		if len(body) == 0 {
+			return c.Status(400).JSON(fiber.Map{"error": "no file field and empty body"})
+		}
+		reader = strings.NewReader(string(body))
+	}
+
+	entries, err := parseNetscapeBookmarks(reader)
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "parse failed: " + err.Error()})
+	}
+
+	existing := map[string]bool{}
+	rows, err := database.DB.Queryx("SELECT url FROM bookmarks")
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err == nil {
+			existing[u] = true
+		}
+	}
+	rows.Close()
+
+	ensureImportSessionsTable()
+
+	tx, err := database.DB.Beginx()
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer tx.Rollback()
+
+	imported, duplicates := 0, 0
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if e.URL == "" || seen[e.URL] || existing[e.URL] {
+			duplicates++
+			continue
+		}
+		seen[e.URL] = true
+
+		path := stripPseudoRoot(e.FolderPath)
+		category := "Imported"
+		if len(path) > 0 && path[0] != "" {
+			category = path[0]
+		}
+		tagSet := []string{}
+		seenTag := map[string]bool{}
+		addTag := func(t string) {
+			t = strings.TrimSpace(t)
+			if t != "" && !seenTag[strings.ToLower(t)] {
+				seenTag[strings.ToLower(t)] = true
+				tagSet = append(tagSet, t)
+			}
+		}
+		if len(path) > 1 {
+			for _, f := range path[1:] {
+				addTag(f)
+			}
+		}
+		for _, t := range e.AttrTags {
+			addTag(t)
+		}
+
+		created := time.Now()
+		if e.AddDate > 0 {
+			created = time.Unix(e.AddDate, 0)
+		}
+
+		var res interface{ RowsAffected() (int64, error) }
+		if database.IsBorgSchema {
+			r, err := tx.Exec(
+				"INSERT OR IGNORE INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level) VALUES (?, ?, ?, ?, ?, ?, 'heuristic')",
+				e.URL, category, e.Title, e.Description, strings.Join(tagSet, ","), created,
+			)
+			if err != nil {
+				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			}
+			res = r
+		} else {
+			r, err := tx.Exec(
+				"INSERT OR IGNORE INTO bookmarks (url, title, page_title, research_status) VALUES (?, ?, ?, 'pending')",
+				e.URL, e.Title, e.Title,
+			)
+			if err != nil {
+				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			}
+			res = r
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			imported++
+		} else {
+			duplicates++
+		}
+	}
+
+	sessRes, err := tx.Exec(
+		"INSERT INTO import_sessions (source_type, source_name, total_count, imported_count, duplicate_count) VALUES ('netscape', ?, ?, ?, ?)",
+		sourceName, len(entries), imported, duplicates,
+	)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	sessionID, _ := sessRes.LastInsertId()
+	if err := tx.Commit(); err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	return c.JSON(fiber.Map{
+		"status":     "ok",
+		"source":     sourceName,
+		"total":      len(entries),
+		"imported":   imported,
+		"duplicates": duplicates,
+		"session_id": sessionID,
+	})
+}
+
+func loadAllBookmarks() ([]models.Bookmark, error) {
+	var bookmarks []models.Bookmark
+	var err error
+	if database.IsBorgSchema {
+		err = database.DB.Select(&bookmarks, borgBookmarkProjection+" ORDER BY category ASC, id ASC")
+		if err == nil {
+			for i := range bookmarks {
+				normalizeBorgBookmark(&bookmarks[i])
+			}
+		}
+	} else {
+		err = database.DB.Select(&bookmarks, "SELECT * FROM bookmarks ORDER BY id ASC")
+	}
+	if bookmarks == nil {
+		bookmarks = []models.Bookmark{}
+	}
+	return bookmarks, err
+}
+
+func nsEscapeAttr(s string) string {
+	r := strings.NewReplacer(
+		"&", "&amp;", `"`, "&quot;", "<", "&lt;", ">", "&gt;",
+	)
+	return r.Replace(s)
+}
+
+func nsEscapeText(s string) string {
+	r := strings.NewReplacer(
+		"&", "&amp;", "<", "&lt;", ">", "&gt;",
+	)
+	return r.Replace(s)
+}
+
+func parseStoredTime(s string) time.Time {
+	for _, layout := range []string{
+		"2006-01-02 15:04:05", time.RFC3339, "2006-01-02T15:04:05Z",
+		"2006-01-02 15:04:05.999999999-07:00", "2006-01-02",
+	} {
+		if t, err := time.Parse(layout, strings.TrimSpace(s)); err == nil {
+			return t
+		}
+	}
+	return time.Now()
+}
+
+// renderNetscape renders bookmarks as a Netscape bookmark file: one folder
+// per category (first segment of the comma-joined category string; remaining
+// segments ride along in the TAGS attribute together with the tags field).
+func renderNetscape(bookmarks []models.Bookmark) string {
+	var b strings.Builder
+	b.WriteString("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n")
+	b.WriteString("<!-- This is an automatically generated file.\n     It will be read and overwritten.\n     DO NOT EDIT! -->\n")
+	b.WriteString("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n")
+	b.WriteString("<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n\n<DL><p>\n")
+
+	groups := map[string][]models.Bookmark{}
+	order := []string{}
+	for _, bm := range bookmarks {
+		folder := "Unfiled"
+		cats := splitCSV(bm.Category)
+		if len(cats) > 0 {
+			folder = cats[0]
+		}
+		if _, ok := groups[folder]; !ok {
+			order = append(order, folder)
+		}
+		groups[folder] = append(groups[folder], bm)
+	}
+
+	for _, folder := range order {
+		fmt.Fprintf(&b, "    <DT><H3>%s</H3>\n    <DL><p>\n", nsEscapeText(folder))
+		for _, bm := range groups[folder] {
+			addDate := parseStoredTime(bm.ImportedAt).Unix()
+			tagSet := []string{}
+			seenTag := map[string]bool{}
+			for _, t := range append(splitCSV(bm.Category)[min(1, len(splitCSV(bm.Category))):], splitCSV(bm.Tags)...) {
+				if t != "" && !seenTag[strings.ToLower(t)] {
+					seenTag[strings.ToLower(t)] = true
+					tagSet = append(tagSet, t)
+				}
+			}
+			title := bm.Title
+			if title == "" {
+				title = bm.URL
+			}
+			fmt.Fprintf(&b, "        <DT><A HREF=\"%s\" ADD_DATE=\"%d\"", nsEscapeAttr(bm.URL), addDate)
+			if len(tagSet) > 0 {
+				fmt.Fprintf(&b, " TAGS=\"%s\"", nsEscapeAttr(strings.Join(tagSet, ",")))
+			}
+			fmt.Fprintf(&b, ">%s</A>\n", nsEscapeText(title))
+			if bm.LongDescription != "" {
+				fmt.Fprintf(&b, "        <DD>%s\n", nsEscapeText(bm.LongDescription))
+			}
+		}
+		b.WriteString("    </DL><p>\n")
+	}
+	b.WriteString("</DL><p>\n")
+	return b.String()
+}
+
+func splitCSV(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := []string{}
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// GET /api/export/netscape
+func exportNetscape(c *fiber.Ctx) error {
+	bookmarks, err := loadAllBookmarks()
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	c.Set("Content-Type", "text/html; charset=utf-8")
+	c.Set("Content-Disposition", "attachment; filename=\"bobmarks-bookmarks.html\"")
+	return c.SendString(renderNetscape(bookmarks))
+}
+
+// GET /api/export/json — manager-shaped export (stable field names for tools).
+func exportJSON(c *fiber.Ctx) error {
+	bookmarks, err := loadAllBookmarks()
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	type exportRow struct {
+		ID              int      `json:"id"`
+		URL             string   `json:"url"`
+		Title           string   `json:"title"`
+		Description     string   `json:"description,omitempty"`
+		Category        string   `json:"category,omitempty"`
+		Tags            []string `json:"tags"`
+		CreatedAt       string   `json:"created_at,omitempty"`
+		ResearchLevel   string   `json:"research_level,omitempty"`
+		InnovationScore int      `json:"innovation_score"`
+	}
+	out := make([]exportRow, 0, len(bookmarks))
+	for _, bm := range bookmarks {
+		out = append(out, exportRow{
+			ID:              bm.ID,
+			URL:             bm.URL,
+			Title:           bm.Title,
+			Description:     bm.LongDescription,
+			Category:        bm.Category,
+			Tags:            append([]string{}, splitCSV(bm.Tags)...),
+			CreatedAt:       bm.ImportedAt,
+			ResearchLevel:   bm.ResearchLevel,
+			InnovationScore: bm.InnovationScore,
+		})
+	}
+	c.Set("Content-Disposition", "attachment; filename=\"bobmarks-bookmarks.json\"")
+	return c.JSON(fiber.Map{
+		"product":     "bobmarks",
+		"exported_at": time.Now().Format(time.RFC3339),
+		"count":       len(out),
+		"bookmarks":   out,
+	})
+}

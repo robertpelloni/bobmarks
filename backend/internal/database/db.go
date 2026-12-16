@@ -136,6 +136,15 @@ func EnsureSchema() {
 	CREATE TABLE IF NOT EXISTS tags (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		name TEXT UNIQUE
+	);
+	CREATE TABLE IF NOT EXISTS import_sessions (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		source_type VARCHAR(50),
+		source_name VARCHAR(255),
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		total_count INTEGER,
+		imported_count INTEGER,
+		duplicate_count INTEGER
 	);`
 	DB.MustExec(auxSchema)
 }
