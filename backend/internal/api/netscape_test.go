@@ -79,6 +79,30 @@ func postNetscape(t *testing.T, app *fiber.App, body string) map[string]interfac
 	return out
 }
 
+func TestParseNetscapePreservesQueryEntities(t *testing.T) {
+	// URLs whose query strings contain semicolon-less entity lookalikes
+	// (&center=, &section=, &currency=) must survive parsing byte-exact;
+	// a genuine &amp; must still decode to &.
+	const fixture = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+<DT><A HREF="https://maps.example/?a=1&center=2&section=3&currency=USD" ADD_DATE="1700000000">Map</A>
+<DT><A HREF="https://x.example/?a=1&amp;b=2" ADD_DATE="1700000000">Amp</A>
+</DL><p>`
+	entries, err := parseNetscapeBookmarks(strings.NewReader(fixture))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("want 2 entries, got %d", len(entries))
+	}
+	if entries[0].URL != "https://maps.example/?a=1&center=2&section=3&currency=USD" {
+		t.Fatalf("query entities corrupted: %q", entries[0].URL)
+	}
+	if entries[1].URL != "https://x.example/?a=1&b=2" {
+		t.Fatalf("&amp; not decoded: %q", entries[1].URL)
+	}
+}
+
 func TestParseNetscapeBookmarks(t *testing.T) {
 	entries, err := parseNetscapeBookmarks(strings.NewReader(netscapeFixture))
 	if err != nil {

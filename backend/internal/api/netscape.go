@@ -44,6 +44,39 @@ var (
 	nsTagsRe  = regexp.MustCompile(`(?i)TAGS\s*=\s*"([^"]*)"`)
 )
 
+var (
+	nsNumericRefRe = regexp.MustCompile(`&#(\d+);|&#x([0-9a-fA-F]+);`)
+)
+
+// unescapeAttrURL decodes a bookmark HREF attribute value WITHOUT the
+// legacy-entity trap: html.UnescapeString decodes semicolon-less named
+// entities, so a query string like ?a=1&center=2 comes back as
+// ?a=1¢er=2 (&cent → ¢), silently corrupting real URLs — found in the
+// wild in Robert's Raindrop export (&center=, &section=, &currency=).
+// Per the HTML5 attribute rule, only &amp;, quote refs, and numeric
+// references WITH semicolons are decoded here; every other &sequence is
+// literal URL text.
+func unescapeAttrURL(s string) string {
+	s = strings.ReplaceAll(s, "&amp;", "&")
+	s = strings.ReplaceAll(s, "&quot;", `"`)
+	s = strings.ReplaceAll(s, "&apos;", "'")
+	s = nsNumericRefRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := nsNumericRefRe.FindStringSubmatch(m)
+		var n int64
+		var err error
+		if sub[1] != "" {
+			n, err = strconv.ParseInt(sub[1], 10, 32)
+		} else {
+			n, err = strconv.ParseInt(sub[2], 16, 32)
+		}
+		if err != nil || n <= 0 {
+			return m
+		}
+		return string(rune(n))
+	})
+	return s
+}
+
 // parseNetscapeBookmarks reads the Netscape bookmark-file format (the export
 // format of Chrome, Firefox, Edge, Safari and every manager in the category).
 func parseNetscapeBookmarks(r io.Reader) ([]netscapeEntry, error) {
@@ -79,7 +112,7 @@ func parseNetscapeBookmarks(r io.Reader) ([]netscapeEntry, error) {
 				continue
 			}
 			e := netscapeEntry{
-				URL:        html.UnescapeString(hrefM[1]),
+				URL:        unescapeAttrURL(hrefM[1]),
 				Title:      cleanNSName(m[3]),
 				FolderPath: append([]string{}, stack...),
 			}
