@@ -199,18 +199,39 @@ func importNetscape(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "parse failed: " + err.Error()})
 	}
 
+	// Slice 3d: imports land in the caller's workspace; a URL owned by
+	// another workspace is LINKED into this one, not skipped or duplicated.
+	ensureTenancyTables()
+	ws := currentWorkspace(c)
 	existing := map[string]bool{}
-	rows, err := database.DB.Queryx("SELECT url FROM bookmarks")
+	idByURL := map[string]int{}
+	ownerByURL := map[string]string{}
+	rows, err := database.DB.Queryx("SELECT id, url, COALESCE(workspace, 'default') FROM bookmarks")
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
 	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err == nil {
+		var bid int
+		var u, owner string
+		if err := rows.Scan(&bid, &u, &owner); err == nil {
 			existing[u] = true
+			idByURL[u] = bid
+			ownerByURL[u] = owner
 		}
 	}
 	rows.Close()
+	linked := map[int]bool{}
+	{
+		var ids []int
+		if err := database.DB.Select(&ids, "SELECT bookmark_id FROM bookmark_workspaces WHERE workspace = ?", ws); err == nil {
+			for _, bid := range ids {
+				linked[bid] = true
+			}
+		}
+	}
+	visibleURL := func(u string) bool {
+		return ownerByURL[u] == ws || linked[idByURL[u]]
+	}
 
 	ensureImportSessionsTable()
 
@@ -223,11 +244,20 @@ func importNetscape(c *fiber.Ctx) error {
 	imported, duplicates := 0, 0
 	seen := map[string]bool{}
 	for _, e := range entries {
-		if e.URL == "" || seen[e.URL] || existing[e.URL] {
+		if e.URL == "" || seen[e.URL] {
 			duplicates++
 			continue
 		}
 		seen[e.URL] = true
+		if existing[e.URL] {
+			// Known URL: a duplicate for this workspace — and if it was
+			// not visible here yet, link it in (shared corpus).
+			if !visibleURL(e.URL) {
+				_, _ = tx.Exec("INSERT OR IGNORE INTO bookmark_workspaces (bookmark_id, workspace) VALUES (?, ?)", idByURL[e.URL], ws)
+			}
+			duplicates++
+			continue
+		}
 
 		category, tagSet := orgForEntry(e)
 
@@ -239,8 +269,8 @@ func importNetscape(c *fiber.Ctx) error {
 		var res interface{ RowsAffected() (int64, error) }
 		if database.IsBorgSchema {
 			r, err := tx.Exec(
-				"INSERT OR IGNORE INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level) VALUES (?, ?, ?, ?, ?, ?, 'heuristic')",
-				e.URL, category, e.Title, e.Description, strings.Join(tagSet, ","), created,
+				"INSERT OR IGNORE INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level, workspace) VALUES (?, ?, ?, ?, ?, ?, 'heuristic', ?)",
+				e.URL, category, e.Title, e.Description, strings.Join(tagSet, ","), created.Format("2006-01-02 15:04:05"), ws,
 			)
 			if err != nil {
 				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -248,8 +278,8 @@ func importNetscape(c *fiber.Ctx) error {
 			res = r
 		} else {
 			r, err := tx.Exec(
-				"INSERT OR IGNORE INTO bookmarks (url, title, page_title, research_status) VALUES (?, ?, ?, 'pending')",
-				e.URL, e.Title, e.Title,
+				"INSERT OR IGNORE INTO bookmarks (url, title, page_title, research_status, workspace) VALUES (?, ?, ?, 'pending', ?)",
+				e.URL, e.Title, e.Title, ws,
 			)
 			if err != nil {
 				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -285,22 +315,23 @@ func importNetscape(c *fiber.Ctx) error {
 	})
 }
 
-func loadAllBookmarks(includeArchived bool) ([]models.Bookmark, error) {
+func loadAllBookmarks(includeArchived bool, ws string) ([]models.Bookmark, error) {
 	var bookmarks []models.Bookmark
 	var err error
 	archivedWhere := " WHERE COALESCE(archived, 0) = 0"
 	if includeArchived {
-		archivedWhere = ""
+		archivedWhere = " WHERE 1=1"
 	}
+	clause, cargs := visibleClause(ws)
 	if database.IsBorgSchema {
-		err = database.DB.Select(&bookmarks, borgBookmarkProjection+archivedWhere+" ORDER BY category ASC, id ASC")
+		err = database.DB.Select(&bookmarks, borgBookmarkProjection+archivedWhere+clause+" ORDER BY category ASC, id ASC", cargs...)
 		if err == nil {
 			for i := range bookmarks {
 				normalizeBorgBookmark(&bookmarks[i])
 			}
 		}
 	} else {
-		err = database.DB.Select(&bookmarks, "SELECT * FROM bookmarks"+archivedWhere+" ORDER BY id ASC")
+		err = database.DB.Select(&bookmarks, "SELECT * FROM bookmarks"+archivedWhere+clause+" ORDER BY id ASC", cargs...)
 	}
 	if bookmarks == nil {
 		bookmarks = []models.Bookmark{}
@@ -405,7 +436,7 @@ func splitCSV(s string) []string {
 
 // GET /api/export/netscape
 func exportNetscape(c *fiber.Ctx) error {
-	bookmarks, err := loadAllBookmarks(c.Query("archived") == "1")
+	bookmarks, err := loadAllBookmarks(c.Query("archived") == "1", currentWorkspace(c))
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -416,7 +447,7 @@ func exportNetscape(c *fiber.Ctx) error {
 
 // GET /api/export/json — manager-shaped export (stable field names for tools).
 func exportJSON(c *fiber.Ctx) error {
-	bookmarks, err := loadAllBookmarks(c.Query("archived") == "1")
+	bookmarks, err := loadAllBookmarks(c.Query("archived") == "1", currentWorkspace(c))
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}

@@ -48,11 +48,12 @@ func validOrgName(s string) bool {
 
 // rewriteCollection rewrites the first category segment from→to across all
 // distinct category strings. Returns the number of bookmark rows updated.
-func rewriteCollection(from, to string) (int, error) {
+func rewriteCollection(ws, from, to string) (int, error) {
+	clause, cargs := visibleClause(ws)
 	var cats []string
 	err := database.DB.Select(&cats,
-		"SELECT DISTINCT category FROM bookmarks WHERE category = ? OR category LIKE ?",
-		from, from+",%")
+		"SELECT DISTINCT category FROM bookmarks WHERE (category = ? OR category LIKE ?)"+clause,
+		append([]interface{}{from, from + ",%"}, cargs...)...)
 	if err != nil {
 		return 0, err
 	}
@@ -63,7 +64,8 @@ func rewriteCollection(from, to string) (int, error) {
 			continue
 		}
 		parts[0] = to
-		res, err := database.DB.Exec("UPDATE bookmarks SET category = ? WHERE category = ?", strings.Join(parts, ", "), cat)
+		res, err := database.DB.Exec("UPDATE bookmarks SET category = ? WHERE category = ?"+clause,
+			append([]interface{}{strings.Join(parts, ", "), cat}, cargs...)...)
 		if err != nil {
 			return updated, err
 		}
@@ -81,7 +83,8 @@ func handleCollectionRewrite(c *fiber.Ctx) error {
 	if strings.EqualFold(from, to) {
 		return c.Status(400).JSON(fiber.Map{"error": "from and to are the same"})
 	}
-	updated, err := rewriteCollection(from, to)
+	ensureTenancyTables()
+	updated, err := rewriteCollection(currentWorkspace(c), from, to)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -90,15 +93,16 @@ func handleCollectionRewrite(c *fiber.Ctx) error {
 
 // rewriteTag rewrites whole tag tokens from→to in the tags field and in the
 // non-first category segments. Returns the number of bookmark rows updated.
-func rewriteTag(from, to string) (int, error) {
+func rewriteTag(ws, from, to string) (int, error) {
 	var rows []struct {
 		ID       int    `db:"id"`
 		Category string `db:"category"`
 		Tags     string `db:"tags"`
 	}
+	clause, cargs := visibleClause(ws)
 	err := database.DB.Select(&rows,
-		"SELECT id, COALESCE(category,'') AS category, COALESCE(tags,'') AS tags FROM bookmarks WHERE tags LIKE ? OR category LIKE ?",
-		"%"+from+"%", "%"+from+"%")
+		"SELECT id, COALESCE(category,'') AS category, COALESCE(tags,'') AS tags FROM bookmarks WHERE (tags LIKE ? OR category LIKE ?)"+clause,
+		append([]interface{}{"%" + from + "%", "%" + from + "%"}, cargs...)...)
 	if err != nil {
 		return 0, err
 	}
@@ -162,7 +166,8 @@ func handleTagRewrite(c *fiber.Ctx) error {
 	if strings.EqualFold(from, to) {
 		return c.Status(400).JSON(fiber.Map{"error": "from and to are the same"})
 	}
-	updated, err := rewriteTag(from, to)
+	ensureTenancyTables()
+	updated, err := rewriteTag(currentWorkspace(c), from, to)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}

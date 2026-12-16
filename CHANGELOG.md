@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.5.0] - 2026-12-16 — build slice 3: recapture merge, link health, sync, workspaces
+### Added
+- **Merge-on-recapture (3a)**: re-capturing a known URL fills empty fields, unions tags, adopts a real collection over the default, and files selections as highlights — curated text is never overwritten. Responses distinguish `merged` (with `merged_fields`) from a plain `exists`.
+- **Dead-link checker (3b)**: `link_checks` store + in-process runner (HEAD with GET fallback, redirects followed, one run at a time). Only 404/410 classify as **dead**; other codes/timeouts/DNS failures are `error` — unreachable is not proof of death. Endpoints: `POST /api/linkcheck/start`, `GET /api/linkcheck/status`, `GET /api/linkcheck/dead`, `POST /api/bookmarks/:id/linkcheck`. Manager UI: check button with live progress + dead-links view. First corpus run (20 URLs) found real rot, incl. a 404 on a deleted GitHub repo.
+- **Browser-bookmark sync (3c)**: `POST /api/sync/netscape` reconciles a fresh export — adds new, revives archived, reports missing; missing rows are archived (new `archived` column) only on the explicit `on_missing=archive` choice, never deleted. `dry_run=1` previews with zero writes. Archived rows leave the list/exports/facets; `?archived=1` still reaches them. UI: preview → optional archive → apply, with counts.
+- **Workspaces + bearer-key auth (3d)**: `docs/TENANCY.md` is the model — under HyperNexus the instance is the tenant boundary (full VM per user); inside an instance, workspaces own bookmarks and share the corpus by linking (`bookmark_workspaces`), never duplicating a URL. All manager surfaces are workspace-scoped; a sync can only reconcile its own workspace's rows. `BOBMARKS_REQUIRE_AUTH=1` enables API keys (SHA-256 hashes, shown once at mint, bootstrap rule for the first key) via `POST/GET /api/admin/keys`.
+### Fixed
+- Sync writes run in ONE transaction — the first implementation archived ~10.8k rows as individual autocommits (minutes); the same operation now takes ~1.4s on the real corpus.
+- Fiber body limit raised to 64 MB: the ~5 MB full-corpus export was rejected by the 4 MB default when synced back.
+- Capture/linkcheck/import timestamps are stored formatted (`2006-01-02 15:04:05`) instead of the sqlite driver's verbose time strings.
+
 ## [v1.4.0] - 2026-12-16 — build slice 2: capture, highlights, organization management
 ### Added
 - **Rich capture** (`POST /api/capture`, per `docs/CAPTURE-HANDOFF.md`): channels `page`/`selection`/`clipboard` recorded in the new `capture_meta` table as provenance labels — no signature columns exist anywhere in the capture path (D-9 by construction). Dedupe answers `200 {status:"exists"}`; new captures `201 {status:"created"}`. `about:`/`file:` URLs are refused with the distinct `422 scheme_not_capturable`; other non-http(s) schemes get a 400.

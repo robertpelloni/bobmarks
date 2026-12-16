@@ -14,7 +14,14 @@ import (
 )
 
 func RegisterRoutes(app *fiber.App) {
+	// Slice 3d: bearer-key auth when BOBMARKS_REQUIRE_AUTH=1 (no-op
+	// middleware otherwise). Registered before the group so it guards
+	// every /api route.
+	app.Use("/api", authMiddleware)
 	api := app.Group("/api")
+
+	api.Post("/admin/keys", mintAPIKey)
+	api.Get("/admin/keys", listAPIKeys)
 
 	api.Get("/analytics/timeline", getAnalyticsTimeline)
 	api.Get("/analytics/categories", getAnalyticsCategories)
@@ -216,13 +223,18 @@ func getAnalyticsCategories(c *fiber.Ctx) error {
 	var cats []CatCount
 	var query string
 	if database.IsBorgSchema {
+		wsClause, wsArgs := visibleClause(currentWorkspace(c))
 		query = `
 			SELECT COALESCE(NULLIF(TRIM(category), ''), 'Uncategorized') AS name, COUNT(*) AS value
 			FROM bookmarks
-			WHERE COALESCE(archived, 0) = 0
+			WHERE COALESCE(archived, 0) = 0` + wsClause + `
 			GROUP BY name
 			ORDER BY value DESC
 			LIMIT 25`
+		if err := database.DB.Select(&cats, query, wsArgs...); err != nil {
+			return c.JSON([]CatCount{})
+		}
+		return c.JSON(cats)
 	} else {
 		query = `
 			SELECT c.name, COUNT(b.id) as value 
@@ -247,7 +259,8 @@ func getAnalyticsTags(c *fiber.Ctx) error {
 	var rawTags []string
 	var err error
 	if database.IsBorgSchema {
-		err = database.DB.Select(&rawTags, "SELECT tags FROM bookmarks WHERE tags IS NOT NULL AND tags != '' AND COALESCE(archived, 0) = 0 LIMIT 3000")
+		wsClause, wsArgs := visibleClause(currentWorkspace(c))
+		err = database.DB.Select(&rawTags, "SELECT tags FROM bookmarks WHERE tags IS NOT NULL AND tags != '' AND COALESCE(archived, 0) = 0"+wsClause+" LIMIT 3000", wsArgs...)
 	} else {
 		err = database.DB.Select(&rawTags, "SELECT tags FROM bookmarks WHERE tags IS NOT NULL AND tags != '' AND is_duplicate = 0 LIMIT 3000")
 	}
@@ -466,6 +479,11 @@ func getBookmarks(c *fiber.Ctx) error {
 	if database.IsBorgSchema {
 		where := " WHERE 1=1"
 		args := []interface{}{}
+		{
+			clause, cargs := visibleClause(currentWorkspace(c))
+			where += clause
+			args = append(args, cargs...)
+		}
 		if c.Query("archived") != "1" {
 			where += " AND COALESCE(archived, 0) = 0"
 		}
@@ -492,6 +510,11 @@ func getBookmarks(c *fiber.Ctx) error {
 	} else {
 		where := " WHERE 1=1"
 		args := []interface{}{}
+		{
+			clause, cargs := visibleClause(currentWorkspace(c))
+			where += clause
+			args = append(args, cargs...)
+		}
 		if c.Query("archived") != "1" {
 			where += " AND COALESCE(archived, 0) = 0"
 		}

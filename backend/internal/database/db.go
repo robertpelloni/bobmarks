@@ -166,9 +166,24 @@ func EnsureSchema() {
 		final_url TEXT,
 		error TEXT,
 		checked_at DATETIME
+	);
+	CREATE TABLE IF NOT EXISTS api_keys (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		workspace TEXT NOT NULL,
+		key_hash TEXT NOT NULL UNIQUE,
+		label TEXT,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		last_used_at DATETIME
+	);
+	CREATE TABLE IF NOT EXISTS bookmark_workspaces (
+		bookmark_id INTEGER NOT NULL,
+		workspace TEXT NOT NULL,
+		PRIMARY KEY (bookmark_id, workspace)
 	);`
 	// Slice 3c: sync archive flag on existing databases (no-op error when
 	// the column already exists).
 	_, _ = DB.Exec("ALTER TABLE bookmarks ADD COLUMN archived INTEGER DEFAULT 0")
+	// Slice 3d: workspace ownership on existing databases.
+	_, _ = DB.Exec("ALTER TABLE bookmarks ADD COLUMN workspace TEXT DEFAULT 'default'")
 	DB.MustExec(auxSchema)
 }

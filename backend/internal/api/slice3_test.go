@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -170,6 +171,129 @@ func TestLinkCheckRunAndClassification(t *testing.T) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// --- Slice 3d: workspaces + bearer-key auth -------------------------------------
+
+func doReq(t *testing.T, app *fiber.App, method, path, body string, headers map[string]string) (int, map[string]interface{}) {
+	t.Helper()
+	var rdr io.Reader
+	if body != "" {
+		rdr = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, path, rdr)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	var out map[string]interface{}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func TestWorkspaceAuthAndIsolation(t *testing.T) {
+	t.Setenv("BOBMARKS_REQUIRE_AUTH", "1")
+	app := setupSlice2App(t)
+
+	// No key: the API refuses.
+	code, _ := doReq(t, app, "GET", "/api/bookmarks", "", nil)
+	if code != 401 {
+		t.Fatalf("no-key list should be 401, got %d", code)
+	}
+
+	// Bootstrap: the first key mints without a key.
+	code, out := doReq(t, app, "POST", "/api/admin/keys", `{"workspace":"alpha","label":"first"}`, nil)
+	if code != 201 || out["key"] == nil {
+		t.Fatalf("bootstrap mint: code=%d out=%v", code, out)
+	}
+	keyA := out["key"].(string)
+	authA := map[string]string{"Authorization": "Bearer " + keyA}
+
+	// After bootstrap, minting requires a key.
+	code, _ = doReq(t, app, "POST", "/api/admin/keys", `{"workspace":"beta"}`, nil)
+	if code != 401 {
+		t.Fatalf("second mint without key should be 401, got %d", code)
+	}
+	code, out = doReq(t, app, "POST", "/api/admin/keys", `{"workspace":"beta"}`, authA)
+	if code != 201 {
+		t.Fatalf("mint with key: code=%d out=%v", code, out)
+	}
+	keyB := out["key"].(string)
+	authB := map[string]string{"Authorization": "Bearer " + keyB}
+
+	// Alpha captures X; beta cannot see it.
+	code, out = doReq(t, app, "POST", "/api/capture",
+		`{"url":"https://ws.example/x","title":"X","description":"dx"}`, authA)
+	if code != 201 {
+		t.Fatalf("alpha capture: code=%d out=%v", code, out)
+	}
+	_, list := doReq(t, app, "GET", "/api/bookmarks", "", authB)
+	if list["total"] != float64(0) {
+		t.Fatalf("beta must not see alpha's bookmark, total=%v", list["total"])
+	}
+
+	// Beta captures the same URL: shared corpus links it in.
+	code, out = doReq(t, app, "POST", "/api/capture",
+		`{"url":"https://ws.example/x","title":"X","description":"dx"}`, authB)
+	if code != 200 {
+		t.Fatalf("beta recapture of shared URL: code=%d out=%v", code, out)
+	}
+	_, list = doReq(t, app, "GET", "/api/bookmarks", "", authB)
+	if list["total"] != float64(1) {
+		t.Fatalf("beta should see the linked bookmark, total=%v", list["total"])
+	}
+
+	// Alpha captures Y; beta still sees only X.
+	_, _ = doReq(t, app, "POST", "/api/capture",
+		`{"url":"https://ws.example/y","title":"Y","description":"dy"}`, authA)
+	_, list = doReq(t, app, "GET", "/api/bookmarks", "", authB)
+	if list["total"] != float64(1) {
+		t.Fatalf("beta isolation broken, total=%v", list["total"])
+	}
+	_, list = doReq(t, app, "GET", "/api/bookmarks", "", authA)
+	if list["total"] != float64(2) {
+		t.Fatalf("alpha should see both, total=%v", list["total"])
+	}
+
+	// Wrong key refuses; key listing shows metadata only.
+	code, _ = doReq(t, app, "GET", "/api/bookmarks", "", map[string]string{"Authorization": "Bearer bmk_wrong"})
+	if code != 401 {
+		t.Fatalf("wrong key should be 401, got %d", code)
+	}
+	code, out = doReq(t, app, "GET", "/api/admin/keys", "", authA)
+	if code != 200 || len(out["keys"].([]interface{})) != 2 {
+		t.Fatalf("key list: code=%d out=%v", code, out)
+	}
+
+	// Beta's sync dry-run counts only beta-visible rows as missing:
+	// X is visible (linked), Y is not — an empty-ish file (one new URL)
+	// must report missing=1, never 2.
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, _ := mw.CreateFormFile("file", "b.html")
+	fmt.Fprint(fw, "<DL><p><DT><A HREF=\"https://ws.example/z\">Z</A></DL><p>")
+	_ = mw.WriteField("dry_run", "1")
+	mw.Close()
+	req := httptest.NewRequest("POST", "/api/sync/netscape", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+keyB)
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("beta sync: %v", err)
+	}
+	var syncOut map[string]interface{}
+	_ = json.NewDecoder(resp.Body).Decode(&syncOut)
+	resp.Body.Close()
+	if syncOut["missing"] != float64(1) || syncOut["added"] != float64(1) {
+		t.Fatalf("beta sync must only reconcile visible rows: %v", syncOut)
 	}
 }
 

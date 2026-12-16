@@ -76,23 +76,38 @@ func syncBookmarks(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "parse failed: " + err.Error()})
 	}
 	ensureArchivedColumn()
+	ensureTenancyTables()
+
+	// Slice 3d: a sync reconciles ONLY the caller's visible library —
+	// it must never archive (or count as missing) another workspace's
+	// bookmarks. URLs owned elsewhere are linked in when the file has
+	// them, exactly like import.
+	ws := currentWorkspace(c)
 
 	type dbRow struct {
-		ID       int `db:"id"`
-		Archived int `db:"archived"`
+		ID       int
+		Archived int
+		Visible  bool
 	}
 	dbByURL := map[string]dbRow{}
 	{
 		var rows []struct {
-			ID       int    `db:"id"`
-			URL      string `db:"url"`
-			Archived int    `db:"archived"`
+			ID        int    `db:"id"`
+			URL       string `db:"url"`
+			Archived  int    `db:"archived"`
+			Workspace string `db:"workspace"`
 		}
-		if err := database.DB.Select(&rows, "SELECT id, url, COALESCE(archived, 0) AS archived FROM bookmarks"); err != nil {
+		if err := database.DB.Select(&rows, "SELECT id, url, COALESCE(archived, 0) AS archived, COALESCE(workspace, 'default') AS workspace FROM bookmarks"); err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 		}
+		var linkedIDs []int
+		_ = database.DB.Select(&linkedIDs, "SELECT bookmark_id FROM bookmark_workspaces WHERE workspace = ?", ws)
+		linked := map[int]bool{}
+		for _, bid := range linkedIDs {
+			linked[bid] = true
+		}
 		for _, r := range rows {
-			dbByURL[r.URL] = dbRow{ID: r.ID, Archived: r.Archived}
+			dbByURL[r.URL] = dbRow{ID: r.ID, Archived: r.Archived, Visible: r.Workspace == ws || linked[r.ID]}
 		}
 	}
 
@@ -106,6 +121,7 @@ func syncBookmarks(c *fiber.Ctx) error {
 	// ~10.8k missing bookmarks on the real corpus took minutes of fsyncs.)
 	var toInsert []netscapeEntry
 	var reviveIDs []int
+	var linkIDs []int
 	for _, e := range entries {
 		if e.URL == "" || seenInFile[e.URL] {
 			continue
@@ -117,6 +133,16 @@ func syncBookmarks(c *fiber.Ctx) error {
 		case !known:
 			added++
 			toInsert = append(toInsert, e)
+		case !row.Visible:
+			// Owned by another workspace: link it in; it counts as
+			// present for this workspace from now on.
+			linkIDs = append(linkIDs, row.ID)
+			if row.Archived == 1 {
+				revived++
+				reviveIDs = append(reviveIDs, row.ID)
+			} else {
+				present++
+			}
 		case row.Archived == 1:
 			revived++
 			reviveIDs = append(reviveIDs, row.ID)
@@ -128,7 +154,7 @@ func syncBookmarks(c *fiber.Ctx) error {
 	missing := []string{}
 	missingIDs := []int{}
 	for url, row := range dbByURL {
-		if row.Archived == 0 && !fileURLs[url] {
+		if row.Visible && row.Archived == 0 && !fileURLs[url] {
 			missing = append(missing, url)
 			missingIDs = append(missingIDs, row.ID)
 		}
@@ -148,15 +174,18 @@ func syncBookmarks(c *fiber.Ctx) error {
 			}
 			if database.IsBorgSchema {
 				_, _ = tx.Exec(
-					"INSERT INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level) VALUES (?, ?, ?, '', ?, ?, 'heuristic')",
-					e.URL, collection, e.Title, strings.Join(tags, ","), addDate,
+					"INSERT INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level, workspace) VALUES (?, ?, ?, '', ?, ?, 'heuristic', ?)",
+					e.URL, collection, e.Title, strings.Join(tags, ","), addDate, ws,
 				)
 			} else {
 				_, _ = tx.Exec(
-					"INSERT INTO bookmarks (url, title, page_title, created_at, research_status) VALUES (?, ?, ?, ?, 'pending')",
-					e.URL, e.Title, e.Title, addDate,
+					"INSERT INTO bookmarks (url, title, page_title, created_at, research_status, workspace) VALUES (?, ?, ?, ?, 'pending', ?)",
+					e.URL, e.Title, e.Title, addDate, ws,
 				)
 			}
+		}
+		for _, id := range linkIDs {
+			_, _ = tx.Exec("INSERT OR IGNORE INTO bookmark_workspaces (bookmark_id, workspace) VALUES (?, ?)", id, ws)
 		}
 		for _, id := range reviveIDs {
 			_, _ = tx.Exec("UPDATE bookmarks SET archived = 0 WHERE id = ?", id)

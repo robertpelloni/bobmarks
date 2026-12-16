@@ -26,6 +26,7 @@ type Bookmark struct {
 	ResearchLevel    string     `db:"research_level" json:"research_level,omitempty"`
 	InnovationScore  int        `db:"innovation_score" json:"innovation_score"`
 	Archived         int        `db:"archived" json:"archived,omitempty"`
+	Workspace        string     `db:"workspace" json:"workspace,omitempty"`
 }
 
 type Tag struct {

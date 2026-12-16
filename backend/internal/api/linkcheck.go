@@ -151,6 +151,8 @@ func startLinkCheck(c *fiber.Ctx) error {
 	linkRun.mu.Unlock()
 
 	ensureLinkCheckTable()
+	ensureTenancyTables()
+	ws := currentWorkspace(c)
 
 	go func() {
 		defer func() {
@@ -165,11 +167,12 @@ func startLinkCheck(c *fiber.Ctx) error {
 			ID  int    `db:"id"`
 			URL string `db:"url"`
 		}
-		q := "SELECT id, url FROM bookmarks WHERE url LIKE 'http%' ORDER BY id ASC"
+		clause, cargs := visibleClause(ws)
+		q := "SELECT id, url FROM bookmarks WHERE url LIKE 'http%'" + clause + " ORDER BY id ASC"
 		if body.Limit > 0 {
 			q += " LIMIT " + strconv.Itoa(body.Limit)
 		}
-		if err := database.DB.Select(&rows, q); err != nil {
+		if err := database.DB.Select(&rows, q, cargs...); err != nil {
 			logLinkCheckError(err)
 			return
 		}
@@ -242,12 +245,14 @@ func listDeadLinks(c *fiber.Ctx) error {
 		HTTPCode  int    `db:"http_code" json:"http_code"`
 		CheckedAt string `db:"checked_at" json:"checked_at"`
 	}
+	ensureTenancyTables()
+	clause, cargs := visibleClause(currentWorkspace(c))
 	var rows []deadRow
 	err := database.DB.Select(&rows, `
 		SELECT b.id, b.url, COALESCE(b.short_description, '') AS title, lc.http_code,
 		       COALESCE(CAST(lc.checked_at AS TEXT), '') AS checked_at
 		FROM link_checks lc JOIN bookmarks b ON b.id = lc.bookmark_id
-		WHERE lc.status = 'dead' ORDER BY lc.checked_at DESC LIMIT ?`, limit)
+		WHERE lc.status = 'dead'`+clause+` ORDER BY lc.checked_at DESC LIMIT ?`, append(cargs, limit)...)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -262,6 +267,10 @@ func checkOneBookmark(c *fiber.Ctx) error {
 	id, err := strconv.Atoi(c.Params("id"))
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "invalid id"})
+	}
+	ensureTenancyTables()
+	if !bookmarkVisible(currentWorkspace(c), id) {
+		return c.Status(404).JSON(fiber.Map{"error": "bookmark not found"})
 	}
 	var rawURL string
 	if err := database.DB.Get(&rawURL, "SELECT url FROM bookmarks WHERE id = ?", id); err != nil {

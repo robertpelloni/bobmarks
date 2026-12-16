@@ -90,6 +90,10 @@ func createCapture(c *fiber.Ctx) error {
 	}
 
 	ensureCaptureTables()
+	ensureTenancyTables()
+
+	// Workspace (slice 3d): see effectiveCaptureWorkspace.
+	ws := effectiveCaptureWorkspace(c, body.Workspace)
 
 	capturedAt := time.Now()
 	if body.CapturedAt != "" {
@@ -104,6 +108,11 @@ func createCapture(c *fiber.Ctx) error {
 	// If the recapture brings nothing new, it is a plain "exists".
 	var existingID int
 	if err := database.DB.Get(&existingID, "SELECT id FROM bookmarks WHERE url = ?", rawURL); err == nil && existingID > 0 {
+		// Another workspace's bookmark: link it into this workspace
+		// (shared corpus, one row per URL), then merge as usual.
+		if !bookmarkVisible(ws, existingID) {
+			linkBookmarkToWorkspace(existingID, ws)
+		}
 		return mergeRecapture(c, existingID, body, channel, capturedAt)
 	}
 
@@ -137,8 +146,8 @@ func createCapture(c *fiber.Ctx) error {
 	var bookmarkID int64
 	if database.IsBorgSchema {
 		res, err := database.DB.Exec(
-			"INSERT INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level) VALUES (?, ?, ?, ?, ?, ?, 'heuristic')",
-			rawURL, collection, title, longDesc, strings.Join(cleanTagList(body.Tags), ","), capturedAt.Format("2006-01-02 15:04:05"),
+			"INSERT INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level, workspace) VALUES (?, ?, ?, ?, ?, ?, 'heuristic', ?)",
+			rawURL, collection, title, longDesc, strings.Join(cleanTagList(body.Tags), ","), capturedAt.Format("2006-01-02 15:04:05"), ws,
 		)
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -146,8 +155,8 @@ func createCapture(c *fiber.Ctx) error {
 		bookmarkID, _ = res.LastInsertId()
 	} else {
 		res, err := database.DB.Exec(
-			"INSERT INTO bookmarks (url, title, page_title, page_description, research_status) VALUES (?, ?, ?, ?, 'pending')",
-			rawURL, title, title, description,
+			"INSERT INTO bookmarks (url, title, page_title, page_description, research_status, workspace) VALUES (?, ?, ?, ?, 'pending', ?)",
+			rawURL, title, title, description, ws,
 		)
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -157,7 +166,7 @@ func createCapture(c *fiber.Ctx) error {
 
 	_, _ = database.DB.Exec(
 		"INSERT OR REPLACE INTO capture_meta (bookmark_id, channel, captured_at, workspace) VALUES (?, ?, ?, ?)",
-		bookmarkID, channel, capturedAt.Format("2006-01-02 15:04:05"), body.Workspace,
+		bookmarkID, channel, capturedAt.Format("2006-01-02 15:04:05"), ws,
 	)
 
 	// A selection capture is also a highlight — first-class as of slice 2.
@@ -257,7 +266,7 @@ func mergeRecapture(c *fiber.Ctx, id int, body capturePayload, channel string, c
 	// Provenance follows the latest capture.
 	_, _ = database.DB.Exec(
 		"INSERT OR REPLACE INTO capture_meta (bookmark_id, channel, captured_at, workspace) VALUES (?, ?, ?, ?)",
-		id, channel, capturedAt.Format("2006-01-02 15:04:05"), body.Workspace,
+		id, channel, capturedAt.Format("2006-01-02 15:04:05"), effectiveCaptureWorkspace(c, body.Workspace),
 	)
 
 	status := "exists"
@@ -355,6 +364,10 @@ func refreshBookmarkMetadata(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "invalid id"})
 	}
+	ensureTenancyTables()
+	if !bookmarkVisible(currentWorkspace(c), id) {
+		return c.Status(404).JSON(fiber.Map{"error": "bookmark not found"})
+	}
 	var bm struct {
 		URL             string `db:"url"`
 		ShortDescription string `db:"short_description"`
@@ -413,6 +426,10 @@ func listHighlights(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "invalid id"})
 	}
 	ensureCaptureTables()
+	ensureTenancyTables()
+	if !bookmarkVisible(currentWorkspace(c), id) {
+		return c.Status(404).JSON(fiber.Map{"error": "bookmark not found"})
+	}
 	var rows []highlightRow
 	err = database.DB.Select(&rows, "SELECT id, bookmark_id, text, COALESCE(note,'') AS note, COALESCE(CAST(created_at AS TEXT),'') AS created_at FROM highlights WHERE bookmark_id = ? ORDER BY id ASC", id)
 	if err != nil {
@@ -437,8 +454,8 @@ func createHighlight(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil || strings.TrimSpace(body.Text) == "" {
 		return c.Status(400).JSON(fiber.Map{"error": "text is required"})
 	}
-	var exists int
-	if err := database.DB.Get(&exists, "SELECT COUNT(*) FROM bookmarks WHERE id = ?", id); err != nil || exists == 0 {
+	ensureTenancyTables()
+	if !bookmarkVisible(currentWorkspace(c), id) {
 		return c.Status(404).JSON(fiber.Map{"error": "bookmark not found"})
 	}
 	ensureCaptureTables()
