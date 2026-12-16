@@ -27,6 +27,7 @@ type Bookmark struct {
 	InnovationScore  int        `db:"innovation_score" json:"innovation_score"`
 	Archived         int        `db:"archived" json:"archived,omitempty"`
 	Workspace        string     `db:"workspace" json:"workspace,omitempty"`
+	Cover            string     `db:"cover" json:"cover,omitempty"`
 }
 
 type Tag struct {

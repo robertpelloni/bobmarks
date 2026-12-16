@@ -185,5 +185,6 @@ func EnsureSchema() {
 	_, _ = DB.Exec("ALTER TABLE bookmarks ADD COLUMN archived INTEGER DEFAULT 0")
 	// Slice 3d: workspace ownership on existing databases.
 	_, _ = DB.Exec("ALTER TABLE bookmarks ADD COLUMN workspace TEXT DEFAULT 'default'")
+	_, _ = DB.Exec("ALTER TABLE bookmarks ADD COLUMN cover TEXT DEFAULT ''")
 	DB.MustExec(auxSchema)
 }

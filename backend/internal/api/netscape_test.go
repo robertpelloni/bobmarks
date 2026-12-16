@@ -79,6 +79,50 @@ func postNetscape(t *testing.T, app *fiber.App, body string) map[string]interfac
 	return out
 }
 
+func TestNetscapeCoverRoundTrip(t *testing.T) {
+	// DATA-COVER (Raindrop-style) is parsed on import, stored, and
+	// re-emitted on export so covers survive a full round trip (v1.7.0).
+	const fixture = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+<DT><H3>Folder</H3>
+<DL><p>
+<DT><A HREF="https://cover.example/page" ADD_DATE="1700000000" TAGS="x" DATA-COVER="https://img.example/cover.png">Covered</A>
+<DT><A HREF="https://cover.example/plain" ADD_DATE="1700000000">Plain</A>
+</DL><p>
+</DL><p>`
+	entries, err := parseNetscapeBookmarks(strings.NewReader(fixture))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(entries) != 2 || entries[0].Cover != "https://img.example/cover.png" || entries[1].Cover != "" {
+		t.Fatalf("cover parse wrong: %+v", entries)
+	}
+
+	app := setupNetscapeApp(t)
+	out := postNetscape(t, app, fixture)
+	if out["imported"] != float64(2) {
+		t.Fatalf("import: %v", out)
+	}
+	var cover string
+	if err := database.DB.Get(&cover, "SELECT COALESCE(cover, '') FROM bookmarks WHERE url = 'https://cover.example/page'"); err != nil {
+		t.Fatalf("read cover: %v", err)
+	}
+	if cover != "https://img.example/cover.png" {
+		t.Fatalf("stored cover wrong: %q", cover)
+	}
+
+	req := httptest.NewRequest("GET", "/api/export/netscape", nil)
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), `DATA-COVER="https://img.example/cover.png"`) {
+		t.Fatalf("export missing DATA-COVER:\n%s", body)
+	}
+}
+
 func TestParseNetscapePreservesQueryEntities(t *testing.T) {
 	// URLs whose query strings contain semicolon-less entity lookalikes
 	// (&center=, &section=, &currency=) must survive parsing byte-exact;

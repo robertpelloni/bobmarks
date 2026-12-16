@@ -174,13 +174,13 @@ func syncBookmarks(c *fiber.Ctx) error {
 			}
 			if database.IsBorgSchema {
 				_, _ = tx.Exec(
-					"INSERT INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level, workspace) VALUES (?, ?, ?, '', ?, ?, 'heuristic', ?)",
-					e.URL, collection, e.Title, strings.Join(tags, ","), addDate, ws,
+					"INSERT INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level, workspace, cover) VALUES (?, ?, ?, '', ?, ?, 'heuristic', ?, ?)",
+					e.URL, collection, e.Title, strings.Join(tags, ","), addDate, ws, e.Cover,
 				)
 			} else {
 				_, _ = tx.Exec(
-					"INSERT INTO bookmarks (url, title, page_title, created_at, research_status, workspace) VALUES (?, ?, ?, ?, 'pending', ?)",
-					e.URL, e.Title, e.Title, addDate, ws,
+					"INSERT INTO bookmarks (url, title, page_title, created_at, research_status, workspace, cover) VALUES (?, ?, ?, ?, 'pending', ?, ?)",
+					e.URL, e.Title, e.Title, addDate, ws, e.Cover,
 				)
 			}
 		}

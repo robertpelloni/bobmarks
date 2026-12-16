@@ -27,12 +27,10 @@ import (
 //
 // Semantics are merge-only, matching the rest of the manager: a bookmark's
 // long description is filled from the CSV excerpt (plus the note, when
-// present) ONLY when it is currently empty. Nothing is ever overwritten,
-// and only bookmarks visible to the caller's workspace are touched.
-// The CSV's note/highlights/favorite/cover fields are read but, in the
-// export this was built against, note and highlights were empty for all
-// 4,286 rows and favorite was never true; cover has no bobmarks field
-// and is not preserved (stated in the migration report, not silently).
+// present) ONLY when it is currently empty, and its cover image URL is
+// filled from the CSV cover column under the same rule (cover storage
+// added v1.7.0). Nothing is ever overwritten, and only bookmarks visible
+// to the caller's workspace are touched.
 // ---------------------------------------------------------------------------
 
 func enrichFromRaindrop(c *fiber.Ctx) error {
@@ -85,6 +83,7 @@ func enrichFromRaindrop(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "CSV must carry url and excerpt columns"})
 	}
 	noteIdx, hasNote := col["note"]
+	coverIdx, hasCover := col["cover"]
 	get := func(rec []string, idx int) string {
 		if idx >= 0 && idx < len(rec) {
 			return strings.TrimSpace(rec[idx])
@@ -96,10 +95,11 @@ func enrichFromRaindrop(c *fiber.Ctx) error {
 	ws := currentWorkspace(c)
 	clause, cargs := visibleClause(ws)
 
-	// Load the caller's visible library once: url -> (id, long_description).
+	// Load the caller's visible library once: url -> (id, long, cover).
 	type libRow struct {
-		ID   int
-		Long string
+		ID    int
+		Long  string
+		Cover string
 	}
 	library := map[string]libRow{}
 	{
@@ -107,20 +107,21 @@ func enrichFromRaindrop(c *fiber.Ctx) error {
 			ID       int    `db:"id"`
 			URL      string `db:"url"`
 			LongDesc string `db:"long_description"`
+			Cover    string `db:"cover"`
 		}
-		q := "SELECT id, url, COALESCE(long_description, '') AS long_description FROM bookmarks WHERE 1=1" + clause
+		q := "SELECT id, url, COALESCE(long_description, '') AS long_description, COALESCE(cover, '') AS cover FROM bookmarks WHERE 1=1" + clause
 		if !database.IsBorgSchema {
-			q = "SELECT id, url, COALESCE(page_description, '') AS long_description FROM bookmarks WHERE 1=1" + clause
+			q = "SELECT id, url, COALESCE(page_description, '') AS long_description, COALESCE(cover, '') AS cover FROM bookmarks WHERE 1=1" + clause
 		}
 		if err := database.DB.Select(&rows, q, cargs...); err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 		}
 		for _, row := range rows {
-			library[row.URL] = libRow{ID: row.ID, Long: row.LongDesc}
+			library[row.URL] = libRow{ID: row.ID, Long: row.LongDesc, Cover: row.Cover}
 		}
 	}
 
-	filled, skippedMissing, skippedFilled, skippedScope, skippedEmpty := 0, 0, 0, 0, 0
+	filled, coversFilled, skippedMissing, skippedFilled, skippedScope, skippedEmpty := 0, 0, 0, 0, 0, 0
 	longCol := "long_description"
 	if !database.IsBorgSchema {
 		longCol = "page_description"
@@ -134,6 +135,21 @@ func enrichFromRaindrop(c *fiber.Ctx) error {
 			skippedScope++
 			continue
 		}
+		row, found := library[u]
+		if !found {
+			skippedMissing++
+			continue
+		}
+		// Cover fills independently of the excerpt logic (v1.7.0).
+		if hasCover && row.Cover == "" {
+			if cv := get(rec, coverIdx); cv != "" {
+				if _, err := database.DB.Exec("UPDATE bookmarks SET cover = ? WHERE id = ?", cv, row.ID); err == nil {
+					coversFilled++
+					row.Cover = cv
+					library[u] = row
+				}
+			}
+		}
 		excerpt := get(rec, excerptIdx)
 		note := ""
 		if hasNote {
@@ -141,11 +157,6 @@ func enrichFromRaindrop(c *fiber.Ctx) error {
 		}
 		if excerpt == "" && note == "" {
 			skippedEmpty++
-			continue
-		}
-		row, found := library[u]
-		if !found {
-			skippedMissing++
 			continue
 		}
 		if row.Long != "" {
@@ -176,6 +187,7 @@ func enrichFromRaindrop(c *fiber.Ctx) error {
 		"status":          "ok",
 		"rows":            len(records) - 1,
 		"filled":          filled,
+		"covers_filled":   coversFilled,
 		"skipped_missing": skippedMissing,
 		"skipped_filled":  skippedFilled,
 		"skipped_scope":   skippedScope,

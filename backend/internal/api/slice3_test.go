@@ -177,8 +177,8 @@ func TestLinkCheckRunAndClassification(t *testing.T) {
 // --- Raindrop CSV enrichment -----------------------------------------------------
 
 const raindropCSV = `id,title,note,excerpt,url,folder,tags,created,cover,highlights,favorite
-1,One,,The excerpt for one.,https://rd.example/1,Folder,,2025-01-01T00:00:00.000Z,,,false
-2,Two,,The excerpt for two.,https://rd.example/2,Folder,,2025-01-01T00:00:00.000Z,,,false
+1,One,,The excerpt for one.,https://rd.example/1,Folder,,2025-01-01T00:00:00.000Z,https://img.example/1.png,,false
+2,Two,,The excerpt for two.,https://rd.example/2,Folder,,2025-01-01T00:00:00.000Z,https://img.example/2.png,,false
 3,Three,,The excerpt for three.,https://rd.example/3,Folder,,2025-01-01T00:00:00.000Z,,,false
 `
 
@@ -222,6 +222,17 @@ func TestRaindropEnrichFillOnlyAndScope(t *testing.T) {
 	if code != 200 || out["filled"] != float64(1) || out["skipped_filled"] != float64(1) || out["skipped_missing"] != float64(1) {
 		t.Fatalf("enrich counts: code=%d out=%v", code, out)
 	}
+	// Cover fills independently of excerpt state (v1.7.0): both seeded
+	// rows had empty covers, so both fill — including rd.example/2,
+	// whose excerpt was skipped as already-filled.
+	if out["covers_filled"] != float64(2) {
+		t.Fatalf("covers_filled: out=%v", out)
+	}
+	var cover2 string
+	_ = database.DB.Get(&cover2, "SELECT cover FROM bookmarks WHERE url = 'https://rd.example/2'")
+	if cover2 != "https://img.example/2.png" {
+		t.Fatalf("cover not filled: %q", cover2)
+	}
 	var long1 string
 	_ = database.DB.Get(&long1, "SELECT long_description FROM bookmarks WHERE url = 'https://rd.example/1'")
 	if long1 != "The excerpt for one." {
@@ -233,6 +244,46 @@ func TestRaindropEnrichFillOnlyAndScope(t *testing.T) {
 	code, out = doRaindrop(t, app, raindropCSV, "https://rd.example/3\n")
 	if code != 200 || out["skipped_scope"] != float64(2) || out["skipped_missing"] != float64(1) || out["filled"] != float64(0) {
 		t.Fatalf("allowlist scoping: code=%d out=%v", code, out)
+	}
+}
+
+// --- Cover storage across capture paths (v1.7.0) ---------------------------------
+
+func TestCaptureCoverStoreAndMerge(t *testing.T) {
+	app := setupSlice2App(t)
+
+	code, out := doJSON(t, app, "POST", "/api/capture", `{"url":"https://cov.example/a","title":"A","description":"da","cover":"https://img.example/a.png"}`)
+	if code != 201 {
+		t.Fatalf("capture with cover: code=%d out=%v", code, out)
+	}
+	var cover string
+	_ = database.DB.Get(&cover, "SELECT cover FROM bookmarks WHERE url = 'https://cov.example/a'")
+	if cover != "https://img.example/a.png" {
+		t.Fatalf("cover not stored: %q", cover)
+	}
+
+	// A different cover on recapture never overwrites.
+	_, _ = doJSON(t, app, "POST", "/api/capture", `{"url":"https://cov.example/a","title":"A","description":"da","cover":"https://img.example/other.png"}`)
+	_ = database.DB.Get(&cover, "SELECT cover FROM bookmarks WHERE url = 'https://cov.example/a'")
+	if cover != "https://img.example/a.png" {
+		t.Fatalf("cover overwritten: %q", cover)
+	}
+
+	// A cover arriving later fills an empty one and reports the merge.
+	_, _ = doJSON(t, app, "POST", "/api/capture", `{"url":"https://cov.example/b","title":"B","description":"db"}`)
+	code, out = doJSON(t, app, "POST", "/api/capture", `{"url":"https://cov.example/b","title":"B","description":"db","cover":"https://img.example/b.png"}`)
+	if code != 200 || out["status"] != "merged" {
+		t.Fatalf("cover merge: code=%d out=%v", code, out)
+	}
+	fields, _ := out["merged_fields"].([]interface{})
+	found := false
+	for _, f := range fields {
+		if f == "cover" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("merged_fields should include cover: %v", out)
 	}
 }
 

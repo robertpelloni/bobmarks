@@ -42,7 +42,8 @@ Multipart file field `file` (or raw HTML body) in Netscape bookmark format. Fold
   "tags": ["from-extension"],                  // optional
   "channel": "page | selection | clipboard",   // required — provenance label
   "captured_at": "2026-12-16T16:00:00Z",       // ISO 8601
-  "workspace": null                            // reserved for HyperNexus tenancy
+  "workspace": null,                           // reserved for HyperNexus tenancy
+  "cover": "https://example.com/og.png"        // optional, v1.7.0: cover/og image URL; stored on create, fills-if-empty on merge
 }
 ```
 

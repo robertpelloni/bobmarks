@@ -52,6 +52,7 @@ type capturePayload struct {
 	Channel     string   `json:"channel"`
 	CapturedAt  string   `json:"captured_at"`
 	Workspace   string   `json:"workspace"`
+	Cover       string   `json:"cover"`
 }
 
 // POST /api/capture
@@ -146,8 +147,8 @@ func createCapture(c *fiber.Ctx) error {
 	var bookmarkID int64
 	if database.IsBorgSchema {
 		res, err := database.DB.Exec(
-			"INSERT INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level, workspace) VALUES (?, ?, ?, ?, ?, ?, 'heuristic', ?)",
-			rawURL, collection, title, longDesc, strings.Join(cleanTagList(body.Tags), ","), capturedAt.Format("2006-01-02 15:04:05"), ws,
+			"INSERT INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level, workspace, cover) VALUES (?, ?, ?, ?, ?, ?, 'heuristic', ?, ?)",
+			rawURL, collection, title, longDesc, strings.Join(cleanTagList(body.Tags), ","), capturedAt.Format("2006-01-02 15:04:05"), ws, strings.TrimSpace(body.Cover),
 		)
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -155,8 +156,8 @@ func createCapture(c *fiber.Ctx) error {
 		bookmarkID, _ = res.LastInsertId()
 	} else {
 		res, err := database.DB.Exec(
-			"INSERT INTO bookmarks (url, title, page_title, page_description, research_status, workspace) VALUES (?, ?, ?, ?, 'pending', ?)",
-			rawURL, title, title, description, ws,
+			"INSERT INTO bookmarks (url, title, page_title, page_description, research_status, workspace, cover) VALUES (?, ?, ?, ?, 'pending', ?, ?)",
+			rawURL, title, title, description, ws, strings.TrimSpace(body.Cover),
 		)
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -201,9 +202,15 @@ func mergeRecapture(c *fiber.Ctx, id int, body capturePayload, channel string, c
 			ShortDescription string `db:"short_description"`
 			LongDescription string `db:"long_description"`
 			Tags            string `db:"tags"`
+			Cover           string `db:"cover"`
 		}
-		if err := database.DB.Get(&cur, "SELECT COALESCE(category,'') AS category, COALESCE(short_description,'') AS short_description, COALESCE(long_description,'') AS long_description, COALESCE(tags,'') AS tags FROM bookmarks WHERE id = ?", id); err != nil {
+		if err := database.DB.Get(&cur, "SELECT COALESCE(category,'') AS category, COALESCE(short_description,'') AS short_description, COALESCE(long_description,'') AS long_description, COALESCE(tags,'') AS tags, COALESCE(cover,'') AS cover FROM bookmarks WHERE id = ?", id); err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
+		if cur.Cover == "" && strings.TrimSpace(body.Cover) != "" {
+			if _, err := database.DB.Exec("UPDATE bookmarks SET cover = ? WHERE id = ?", strings.TrimSpace(body.Cover), id); err == nil {
+				merged = append(merged, "cover")
+			}
 		}
 
 		if cur.ShortDescription == "" && strings.TrimSpace(body.Title) != "" {
@@ -241,6 +248,13 @@ func mergeRecapture(c *fiber.Ctx, id int, body capturePayload, channel string, c
 			Description string `db:"page_description"`
 		}
 		if err := database.DB.Get(&cur, "SELECT COALESCE(title,'') AS title, COALESCE(page_description,'') AS page_description FROM bookmarks WHERE id = ?", id); err == nil {
+			if strings.TrimSpace(body.Cover) != "" {
+				if res, err := database.DB.Exec("UPDATE bookmarks SET cover = ? WHERE id = ? AND COALESCE(cover, '') = ''", strings.TrimSpace(body.Cover), id); err == nil {
+					if n, _ := res.RowsAffected(); n > 0 {
+						merged = append(merged, "cover")
+					}
+				}
+			}
 			if cur.Title == "" && strings.TrimSpace(body.Title) != "" {
 				if _, err := database.DB.Exec("UPDATE bookmarks SET title = ?, page_title = ? WHERE id = ?", strings.TrimSpace(body.Title), strings.TrimSpace(body.Title), id); err == nil {
 					merged = append(merged, "title")

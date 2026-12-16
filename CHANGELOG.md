@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.7.0] - 2026-12-16 — cover image storage
+### Added
+- **Cover-image URLs are now stored and preserved end to end.** New `cover` column on bookmarks (startup migration, same pattern as `archived`/`workspace`), surfaced in the API model and the Borg projection. Preservation paths: the Netscape parser reads Raindrop's `DATA-COVER` attribute; import and sync inserts store it; Netscape export re-emits `DATA-COVER` so covers survive round trips; `POST /api/capture` accepts an optional `cover` (stored on create, fills-if-empty on merge-on-recapture, reported in `merged_fields`); the Raindrop CSV enrichment fills covers under the same fill-only rule and reports `covers_filled`. Ordered after the Dec 16 Raindrop import dropped 3,143 cover URLs for lack of a field. Backfill for those rows runs through the enrichment endpoint (allowlist-scoped); see the migration notes.
+
 ## [v1.6.2] - 2026-12-16 — atlas summary layers fix
 ### Fixed
 - **GET /api/atlas/summary returned an empty layers list against the real atlas.db** (counts were correct). The query joined `layers`/`layer_membership` on `id`/`slug`/`layer_id` columns that do not exist in the shipped schema — layers is keyed by NAME and memberships reference the name — and the query error was swallowed, leaving the list silently `[]`. The query now joins on `layer_membership.layer = layers.name`; the response's `slug` field (no such column exists) is synthesized from the name. Verified against the real database: 14 layers, per-layer counts summing to 24,248 memberships, top layer "Agent Orchestration & Workflow" (5,344). Regression test (`TestAtlasSummaryRealSchema`) runs the endpoint against a fixture in the real schema so the silent-empty class can't return. This response change was ordered deliberately — the atlas extraction's byte-identical acceptance covered the pre-fix behavior and is superseded for this endpoint.

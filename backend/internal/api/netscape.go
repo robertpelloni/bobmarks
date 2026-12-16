@@ -32,7 +32,8 @@ type netscapeEntry struct {
 	URL         string
 	Title       string
 	Description string
-	AddDate     int64 // unix seconds, 0 when absent
+	Cover       string // DATA-COVER attribute (Raindrop exports carry it)
+	AddDate     int64  // unix seconds, 0 when absent
 	FolderPath  []string
 	AttrTags    []string
 }
@@ -42,6 +43,7 @@ var (
 	nsHrefRe  = regexp.MustCompile(`(?i)HREF\s*=\s*"([^"]*)"`)
 	nsAddRe   = regexp.MustCompile(`(?i)ADD_DATE\s*=\s*"(\d+)"`)
 	nsTagsRe  = regexp.MustCompile(`(?i)TAGS\s*=\s*"([^"]*)"`)
+	nsCoverRe = regexp.MustCompile(`(?i)DATA-COVER\s*=\s*"([^"]*)"`)
 )
 
 var (
@@ -125,6 +127,9 @@ func parseNetscapeBookmarks(r io.Reader) ([]netscapeEntry, error) {
 						e.AttrTags = append(e.AttrTags, t)
 					}
 				}
+			}
+			if cm := nsCoverRe.FindStringSubmatch(attrs); cm != nil {
+				e.Cover = unescapeAttrURL(cm[1])
 			}
 			entries = append(entries, e)
 			lastEntry = len(entries) - 1
@@ -302,8 +307,8 @@ func importNetscape(c *fiber.Ctx) error {
 		var res interface{ RowsAffected() (int64, error) }
 		if database.IsBorgSchema {
 			r, err := tx.Exec(
-				"INSERT OR IGNORE INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level, workspace) VALUES (?, ?, ?, ?, ?, ?, 'heuristic', ?)",
-				e.URL, category, e.Title, e.Description, strings.Join(tagSet, ","), created.Format("2006-01-02 15:04:05"), ws,
+				"INSERT OR IGNORE INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level, workspace, cover) VALUES (?, ?, ?, ?, ?, ?, 'heuristic', ?, ?)",
+				e.URL, category, e.Title, e.Description, strings.Join(tagSet, ","), created.Format("2006-01-02 15:04:05"), ws, e.Cover,
 			)
 			if err != nil {
 				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -311,8 +316,8 @@ func importNetscape(c *fiber.Ctx) error {
 			res = r
 		} else {
 			r, err := tx.Exec(
-				"INSERT OR IGNORE INTO bookmarks (url, title, page_title, research_status, workspace) VALUES (?, ?, ?, 'pending', ?)",
-				e.URL, e.Title, e.Title, ws,
+				"INSERT OR IGNORE INTO bookmarks (url, title, page_title, research_status, workspace, cover) VALUES (?, ?, ?, 'pending', ?, ?)",
+				e.URL, e.Title, e.Title, ws, e.Cover,
 			)
 			if err != nil {
 				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -441,6 +446,9 @@ func renderNetscape(bookmarks []models.Bookmark) string {
 			fmt.Fprintf(&b, "        <DT><A HREF=\"%s\" ADD_DATE=\"%d\"", nsEscapeAttr(bm.URL), addDate)
 			if len(tagSet) > 0 {
 				fmt.Fprintf(&b, " TAGS=\"%s\"", nsEscapeAttr(strings.Join(tagSet, ",")))
+			}
+			if bm.Cover != "" {
+				fmt.Fprintf(&b, " DATA-COVER=\"%s\"", nsEscapeAttr(bm.Cover))
 			}
 			fmt.Fprintf(&b, ">%s</A>\n", nsEscapeText(title))
 			if bm.LongDescription != "" {

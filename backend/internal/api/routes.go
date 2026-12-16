@@ -131,7 +131,8 @@ SELECT
 	COALESCE(main_features, '') AS main_features,
 	COALESCE(CAST(created_at AS TEXT), '') AS imported_at,
 	COALESCE(research_level, 'heuristic') AS research_level,
-	COALESCE(innovation_score, 0) AS innovation_score
+	COALESCE(innovation_score, 0) AS innovation_score,
+	COALESCE(cover, '') AS cover
 FROM bookmarks`
 
 func getAnalyticsSummary(c *fiber.Ctx) error {
