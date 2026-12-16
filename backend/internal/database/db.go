@@ -145,6 +145,19 @@ func EnsureSchema() {
 		total_count INTEGER,
 		imported_count INTEGER,
 		duplicate_count INTEGER
+	);
+	CREATE TABLE IF NOT EXISTS capture_meta (
+		bookmark_id INTEGER PRIMARY KEY,
+		channel TEXT,
+		captured_at DATETIME,
+		workspace TEXT
+	);
+	CREATE TABLE IF NOT EXISTS highlights (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		bookmark_id INTEGER NOT NULL,
+		text TEXT NOT NULL,
+		note TEXT,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);`
 	DB.MustExec(auxSchema)
 }
