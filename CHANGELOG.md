@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.6.2] - 2026-12-16 — atlas summary layers fix
+### Fixed
+- **GET /api/atlas/summary returned an empty layers list against the real atlas.db** (counts were correct). The query joined `layers`/`layer_membership` on `id`/`slug`/`layer_id` columns that do not exist in the shipped schema — layers is keyed by NAME and memberships reference the name — and the query error was swallowed, leaving the list silently `[]`. The query now joins on `layer_membership.layer = layers.name`; the response's `slug` field (no such column exists) is synthesized from the name. Verified against the real database: 14 layers, per-layer counts summing to 24,248 memberships, top layer "Agent Orchestration & Workflow" (5,344). Regression test (`TestAtlasSummaryRealSchema`) runs the endpoint against a fixture in the real schema so the silent-empty class can't return. This response change was ordered deliberately — the atlas extraction's byte-identical acceptance covered the pre-fix behavior and is superseded for this endpoint.
+
 ## [v1.6.0] - 2026-12-16 — Raindrop migration support
 ### Added
 - **Raindrop CSV enrichment** (`POST /api/import/raindrop`): Raindrop's Netscape HTML export drops the excerpt entirely (verified against a real 4,286-entry export — no `<DD>`, no description attribute), so a Raindrop migration is two steps: import the HTML on the standard Netscape path, then run this endpoint with the CSV to fill each imported bookmark's long description from its excerpt (plus note, when present). Fill-only-if-empty merge semantics; workspace-scoped; an optional `urls` allowlist file restricts enrichment to exactly the URLs a preceding import created. Recorded in import_sessions as `raindrop-enrich`. (In the reference export, note and highlights were empty for all rows and favorite was never true; cover images have no bobmarks field and are not preserved — see the migration report.)

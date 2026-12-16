@@ -649,9 +649,9 @@ func getSkillExecutions(c *fiber.Ctx) error {
 
 func getAtlasSummary(c *fiber.Ctx) error {
 	type LayerRow struct {
-		Name  string `db:"name" json:"name"`
-		Slug  string `db:"slug" json:"slug"`
-		Count int    `db:"count" json:"count"`
+		Name  string `json:"name"`
+		Slug  string `json:"slug"`
+		Count int    `json:"count"`
 	}
 	if database.AtlasDB == nil {
 		return c.JSON(fiber.Map{"total_entries": 0, "total_layers": 0, "layers": []LayerRow{}})
@@ -659,19 +659,53 @@ func getAtlasSummary(c *fiber.Ctx) error {
 	var totalEntries, totalLayers int
 	_ = database.AtlasDB.Get(&totalEntries, "SELECT COUNT(*) FROM entries")
 	_ = database.AtlasDB.Get(&totalLayers, "SELECT COUNT(*) FROM layers")
-	var layers []LayerRow
-	_ = database.AtlasDB.Select(&layers, `
-		SELECT l.name, l.slug, COUNT(m.entry_id) AS count
+	// The real atlas.db schema (verified against the shipped database):
+	// layers is (name, emoji, sort_order, is_canonical, description,
+	// subtitle) — there is NO id or slug column — and layer_membership
+	// keys layers by NAME (entry_id, layer, subcategory, is_primary,
+	// match_score), not by a layer_id. The previous query joined on the
+	// assumed columns, errored, and the swallowed error left layers
+	// silently []. Fixed Dec 16, 2026 on Robert's order; the response
+	// change (layers populated) is the point of the fix.
+	type layerCount struct {
+		Name  string `db:"name"`
+		Count int    `db:"count"`
+	}
+	var counts []layerCount
+	_ = database.AtlasDB.Select(&counts, `
+		SELECT l.name AS name, COUNT(m.entry_id) AS count
 		FROM layers l
-		LEFT JOIN layer_membership m ON m.layer_id = l.id
-		GROUP BY l.id, l.name, l.slug
+		LEFT JOIN layer_membership m ON m.layer = l.name
+		GROUP BY l.name
 		ORDER BY count DESC`)
-	if layers == nil {
-		layers = []LayerRow{}
+	layers := []LayerRow{}
+	for _, lc := range counts {
+		layers = append(layers, LayerRow{Name: lc.Name, Slug: slugify(lc.Name), Count: lc.Count})
 	}
 	return c.JSON(fiber.Map{
 		"total_entries": totalEntries,
 		"total_layers":  totalLayers,
 		"layers":        layers,
 	})
+}
+
+// slugify renders a display name as a URL slug ("Agent Orchestration &
+// Workflow" -> "agent-orchestration-workflow"). atlas.db has no slug
+// column; the summary synthesizes one to keep the response shape stable.
+func slugify(s string) string {
+	var b strings.Builder
+	lastDash := true // trims leading dashes
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			b.WriteRune(r)
+			lastDash = false
+		default:
+			if !lastDash {
+				b.WriteByte('-')
+				lastDash = true
+			}
+		}
+	}
+	return strings.TrimSuffix(b.String(), "-")
 }
