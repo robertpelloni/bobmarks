@@ -9,66 +9,100 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-var DB *sqlx.DB
-var ArchiveDB *sqlx.DB
-var ResolvedDBPath string
-var ResolvedArchivePath string
+var (
+	DB              *sqlx.DB
+	ArchiveDB       *sqlx.DB
+	BorgDB          *sqlx.DB
+	AtlasDB         *sqlx.DB
+	CatalogDB       *sqlx.DB
+	BookmarksDBPath string
+	IsBorgSchema    bool
+)
 
-func fileExists(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && !fi.IsDir()
+// ResolveRootPath locates an existing file/directory across the workspace root
+// (., .., ../.., ../../..) first, falling back to container volume (/data).
+func ResolveRootPath(rel string) string {
+	candidates := []string{
+		rel,
+		filepath.Join("..", rel),
+		filepath.Join("..", "..", rel),
+		filepath.Join("..", "..", "..", rel),
+		filepath.Join("/data", rel),
+	}
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil {
+			if info.IsDir() || info.Size() > 0 {
+				return c
+			}
+		}
+	}
+	for _, c := range candidates[:4] {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	return rel
 }
 
-func resolveDBPath(name string) string {
-	if name == "bookmarks.db" {
-		if v := os.Getenv("BOBBY_DB"); v != "" {
-			return v
+func connectOptionalDB(rel string) *sqlx.DB {
+	p := ResolveRootPath(rel)
+	if info, err := os.Stat(p); err != nil || info.Size() == 0 {
+		return nil
+	}
+	db, err := sqlx.Connect("sqlite", p)
+	if err != nil {
+		log.Printf("Optional DB %s not connected: %v", p, err)
+		return nil
+	}
+	return db
+}
+
+func DetectSchema(db *sqlx.DB) bool {
+	type colInfo struct {
+		Cid        int     `db:"cid"`
+		Name       string  `db:"name"`
+		Type       string  `db:"type"`
+		NotNull    int     `db:"notnull"`
+		DfltValue  *string `db:"dflt_value"`
+		PrimaryKey int     `db:"pk"`
+	}
+	var cols []colInfo
+	if err := db.Select(&cols, "PRAGMA table_info(bookmarks)"); err != nil {
+		return false
+	}
+	hasShortDesc := false
+	hasResearchStatus := false
+	for _, c := range cols {
+		if c.Name == "short_description" || c.Name == "research_level" {
+			hasShortDesc = true
+		}
+		if c.Name == "research_status" {
+			hasResearchStatus = true
 		}
 	}
-	cands := []string{}
-	cands = append(cands, filepath.Join(string(filepath.Separator)+"data", name))
-	if exe, err := os.Executable(); err == nil {
-		ed := filepath.Dir(exe)
-		cands = append(cands, filepath.Join(ed, name))
-		cands = append(cands, filepath.Join(ed, "..", name))
-		cands = append(cands, filepath.Join(ed, "..", "..", name))
-	}
-	if cwd, err := os.Getwd(); err == nil {
-		cands = append(cands, filepath.Join(cwd, name))
-		cands = append(cands, filepath.Join(cwd, "..", name))
-	}
-	cands = append(cands, name)
-	for _, p := range cands {
-		abs, _ := filepath.Abs(p)
-		if fileExists(abs) {
-			return abs
-		}
-	}
-	if exe, err := os.Executable(); err == nil {
-		abs, _ := filepath.Abs(filepath.Join(filepath.Dir(exe), "..", name))
-		return abs
-	}
-	abs, _ := filepath.Abs(name)
-	return abs
+	return hasShortDesc && !hasResearchStatus
 }
 
 func InitDB() {
 	var err error
-	ResolvedDBPath = resolveDBPath("bookmarks.db")
-	log.Println("Connecting to main database at " + ResolvedDBPath)
-	DB, err = sqlx.Connect("sqlite", ResolvedDBPath)
+	BookmarksDBPath = ResolveRootPath("bookmarks.db")
+	log.Printf("Connecting to main database at %s...", BookmarksDBPath)
+	DB, err = sqlx.Connect("sqlite", BookmarksDBPath)
 	if err != nil {
-		log.Fatalf("CRITICAL: Failed to connect to database: " + err.Error())
+		log.Fatalf("CRITICAL: Failed to connect to database %s: %v", BookmarksDBPath, err)
 	}
 	IsBorgSchema = DetectSchema(DB)
 	log.Printf("Main database connected (BorgSchema=%v).", IsBorgSchema)
 
-	ResolvedArchivePath = resolveDBPath("bookmarks_archive.db")
-	log.Println("Connecting to archive database at " + ResolvedArchivePath)
-	ArchiveDB, err = sqlx.Connect("sqlite", ResolvedArchivePath)
-	if err != nil {
-		log.Println("Archive DB unavailable, continuing without archive: " + err.Error())
-		ArchiveDB = nil
+	ArchiveDB = connectOptionalDB("bookmarks_archive.db")
+	BorgDB = connectOptionalDB("borg.db")
+	AtlasDB = connectOptionalDB("atlas.db")
+	CatalogDB = connectOptionalDB("catalog.db")
+
+	if BorgDB != nil {
+		_ = InitSkillEngine(BorgDB.DB)
+	} else {
+		_ = InitSkillEngine(DB.DB)
 	}
 	log.Println("Database initialization complete.")
 }
@@ -102,26 +136,6 @@ func EnsureSchema() {
 	CREATE TABLE IF NOT EXISTS tags (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		name TEXT UNIQUE
-	);
-	`
-	DB.MustExec(schema)
-	migcols := []string{
-		"ADD COLUMN title TEXT",
-		"ADD COLUMN description TEXT",
-		"ADD COLUMN page_title TEXT",
-		"ADD COLUMN page_description TEXT",
-		"ADD COLUMN research_status TEXT DEFAULT 'pending'",
-		"ADD COLUMN imported_at DATETIME DEFAULT CURRENT_TIMESTAMP",
-		"ADD COLUMN researched_at DATETIME",
-		"ADD COLUMN cluster_id INTEGER",
-		"ADD COLUMN source TEXT",
-		"ADD COLUMN is_duplicate BOOLEAN DEFAULT 0",
-		"ADD COLUMN original_id INTEGER",
-	}
-	for _, m := range migcols {
-		_, _ = DB.Exec("ALTER TABLE bookmarks " + m)
-	}
-	_, _ = DB.Exec("UPDATE bookmarks SET is_duplicate = 0 WHERE is_duplicate IS NULL")
-	_, _ = DB.Exec("UPDATE bookmarks SET research_status = 'pending' WHERE research_status IS NULL")
-	_, _ = DB.Exec("UPDATE bookmarks SET imported_at = created_at WHERE imported_at IS NULL")
+	);`
+	DB.MustExec(auxSchema)
 }
