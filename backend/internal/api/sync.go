@@ -101,6 +101,11 @@ func syncBookmarks(c *fiber.Ctx) error {
 	seenInFile := map[string]bool{}
 	now := time.Now().Format("2006-01-02 15:04:05")
 
+	// Plan first, write second: every write runs inside ONE transaction.
+	// (The first implementation executed per-row autocommits — archiving
+	// ~10.8k missing bookmarks on the real corpus took minutes of fsyncs.)
+	var toInsert []netscapeEntry
+	var reviveIDs []int
 	for _, e := range entries {
 		if e.URL == "" || seenInFile[e.URL] {
 			continue
@@ -111,29 +116,10 @@ func syncBookmarks(c *fiber.Ctx) error {
 		switch {
 		case !known:
 			added++
-			if !req.dryRun {
-				collection, tags := orgForEntry(e)
-				addDate := now
-				if e.AddDate > 0 {
-					addDate = time.Unix(e.AddDate, 0).Format("2006-01-02 15:04:05")
-				}
-				if database.IsBorgSchema {
-					_, _ = database.DB.Exec(
-						"INSERT INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level) VALUES (?, ?, ?, '', ?, ?, 'heuristic')",
-						e.URL, collection, e.Title, strings.Join(tags, ","), addDate,
-					)
-				} else {
-					_, _ = database.DB.Exec(
-						"INSERT INTO bookmarks (url, title, page_title, created_at, research_status) VALUES (?, ?, ?, ?, 'pending')",
-						e.URL, e.Title, e.Title, addDate,
-					)
-				}
-			}
+			toInsert = append(toInsert, e)
 		case row.Archived == 1:
 			revived++
-			if !req.dryRun {
-				_, _ = database.DB.Exec("UPDATE bookmarks SET archived = 0 WHERE id = ?", row.ID)
-			}
+			reviveIDs = append(reviveIDs, row.ID)
 		default:
 			present++
 		}
@@ -148,19 +134,47 @@ func syncBookmarks(c *fiber.Ctx) error {
 		}
 	}
 	archivedNow := 0
-	if req.onMissing == "archive" && !req.dryRun {
-		for _, id := range missingIDs {
-			if _, err := database.DB.Exec("UPDATE bookmarks SET archived = 1 WHERE id = ?", id); err == nil {
-				archivedNow++
+	if !req.dryRun {
+		tx, err := database.DB.Beginx()
+		if err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
+		defer tx.Rollback()
+		for _, e := range toInsert {
+			collection, tags := orgForEntry(e)
+			addDate := now
+			if e.AddDate > 0 {
+				addDate = time.Unix(e.AddDate, 0).Format("2006-01-02 15:04:05")
+			}
+			if database.IsBorgSchema {
+				_, _ = tx.Exec(
+					"INSERT INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level) VALUES (?, ?, ?, '', ?, ?, 'heuristic')",
+					e.URL, collection, e.Title, strings.Join(tags, ","), addDate,
+				)
+			} else {
+				_, _ = tx.Exec(
+					"INSERT INTO bookmarks (url, title, page_title, created_at, research_status) VALUES (?, ?, ?, ?, 'pending')",
+					e.URL, e.Title, e.Title, addDate,
+				)
 			}
 		}
-	}
-
-	if !req.dryRun {
-		_, _ = database.DB.Exec(
+		for _, id := range reviveIDs {
+			_, _ = tx.Exec("UPDATE bookmarks SET archived = 0 WHERE id = ?", id)
+		}
+		if req.onMissing == "archive" {
+			for _, id := range missingIDs {
+				if _, err := tx.Exec("UPDATE bookmarks SET archived = 1 WHERE id = ?", id); err == nil {
+					archivedNow++
+				}
+			}
+		}
+		_, _ = tx.Exec(
 			"INSERT INTO import_sessions (source_type, source_name, total_count, imported_count, duplicate_count) VALUES ('sync', ?, ?, ?, ?)",
 			fmt.Sprintf("netscape sync (on_missing=%s)", req.onMissing), len(entries), added+revived, present,
 		)
+		if err := tx.Commit(); err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": "sync commit failed: " + err.Error()})
+		}
 	}
 
 	sample := missing
