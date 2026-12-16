@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.4.0] - 2026-12-16 — build slice 2: capture, highlights, organization management
+### Added
+- **Rich capture** (`POST /api/capture`, per `docs/CAPTURE-HANDOFF.md`): channels `page`/`selection`/`clipboard` recorded in the new `capture_meta` table as provenance labels — no signature columns exist anywhere in the capture path (D-9 by construction). Dedupe answers `200 {status:"exists"}`; new captures `201 {status:"created"}`. `about:`/`file:` URLs are refused with the distinct `422 scheme_not_capturable`; other non-http(s) schemes get a 400.
+- **Metadata fetch on save**: captures missing a title or description fetch the page server-side (8s timeout, 512 KB cap, non-fatal — explicit fields always win, failures never block the save). `POST /api/bookmarks/:id/metadata` refreshes one bookmark's empty fields and never overwrites curated text. The manager UI gained a quick-capture box ("Save a page") that uses it.
+- **Highlights, first-class**: `highlights` table + `GET/POST /api/bookmarks/:id/highlights` + `DELETE /api/highlights/:id`. A selection capture creates its highlight automatically. Manager UI: every bookmark row expands to its highlights with add/delete.
+- **Collections & tags management**: `POST /api/collections/{rename,merge}` rewrites only the first category segment per distinct category string; `POST /api/tags/{rename,merge}` rewrites whole tokens (case-insensitive) in the tags field and non-first category segments, deduping after rewrite — renaming `go` never touches `golang`. Manager UI: a "manage" mode in the sidebar with rename/merge controls for the selected collection or tag.
+- Tests for all of the above (`slice2_test.go`), including metadata served from a local httptest page (no live network) and a PRAGMA assertion that `capture_meta` carries no signature-shaped columns.
+
+### Known conditions
+- The pre-existing `TestLiveRealDatabasesIntegration` runs `InitDB` + `EnsureSchema` against the repo's real `bookmarks.db`, so **running the test suite dirties the database file** whenever `EnsureSchema` grows (slice 2's run created the then-new empty `capture_meta`/`highlights` tables in it). The committed DB has been restored pristine — the tables are created by the server's own startup path at runtime, as designed — but expect `git status` to show `bookmarks.db` modified after any local test run. Restoring it (`git checkout -- bookmarks.db`) is safe; the test itself is the parent's and refactoring it is out of this slice's scope.
+
 ## [v1.3.0] - 2026-12-16 — bobmarks founding release (build slice 1)
 This repository is **bobmarks**, the bookmarks-manager spinoff of bobbybookmarks (the Borg Intelligence Atlas), founded Dec 16, 2026 — see `CHARTER.md`. The Atlas product continues in the parent repo; this fork's history is shared up to the fork point.
 

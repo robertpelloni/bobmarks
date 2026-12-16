@@ -31,6 +31,57 @@ function splitCSV(s?: string): string[] {
   return s.split(",").map((x) => x.trim()).filter(Boolean);
 }
 
+type HL = { id: number; bookmark_id: number; text: string; note: string; created_at: string };
+
+function HighlightPanel({ bookmarkId }: { bookmarkId: number }) {
+  const [items, setItems] = useState<HL[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [text, setText] = useState("");
+  const [note, setNote] = useState("");
+
+  async function load() {
+    const r: any = await get(`/api/bookmarks/${bookmarkId}/highlights`);
+    setItems(r.highlights || []);
+    setLoaded(true);
+  }
+  useEffect(() => { load(); }, []);
+
+  async function add() {
+    if (!text.trim()) return;
+    await fetch(`/api/bookmarks/${bookmarkId}/highlights`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: text.trim(), note: note.trim() }),
+    });
+    setText(""); setNote("");
+    load();
+  }
+
+  async function del(id: number) {
+    await fetch(`/api/highlights/${id}`, { method: "DELETE" });
+    load();
+  }
+
+  if (!loaded) return <div className="text-xs text-slate-500 mt-2">Loading highlights…</div>;
+  return (
+    <div className="mt-2 ml-1 space-y-2">
+      {items.map((h) => (
+        <div key={h.id} className="border-l-2 border-amber-500/60 pl-3 py-0.5">
+          <span className="text-sm text-slate-200">{h.text}</span>
+          {h.note && <span className="text-xs text-slate-500"> — {h.note}</span>}
+          <button onClick={() => del(h.id)} className="ml-2 text-xs text-slate-500 hover:text-red-400" title="Delete highlight">✕</button>
+        </div>
+      ))}
+      <div className="flex gap-2">
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Add a highlight…"
+          className="flex-1 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-sm text-slate-100 placeholder:text-slate-500" />
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)"
+          className="w-36 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-sm text-slate-100 placeholder:text-slate-500" />
+        <button onClick={add} className="px-3 py-1 rounded bg-amber-600/80 text-white text-sm font-bold hover:bg-amber-500">Add</button>
+      </div>
+    </div>
+  );
+}
+
 function Manager() {
   const [cats, setCats] = useState<NameCount[]>([]);
   const [tags, setTags] = useState<NameCount[]>([]);
@@ -41,6 +92,62 @@ function Manager() {
   const [importMsg, setImportMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [captureUrl, setCaptureUrl] = useState("");
+  const [captureMsg, setCaptureMsg] = useState("");
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [manage, setManage] = useState(false);
+  const [selCol, setSelCol] = useState("");
+  const [colNew, setColNew] = useState("");
+  const [colMerge, setColMerge] = useState("");
+  const [selTag, setSelTag] = useState("");
+  const [tagNew, setTagNew] = useState("");
+  const [tagMerge, setTagMerge] = useState("");
+  const [manageMsg, setManageMsg] = useState("");
+
+  async function orgPost(path: string, payload: any) {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const out = await r.json();
+    if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
+    return out;
+  }
+
+  async function applyOrg(kind: "collections" | "tags", op: "rename" | "merge", from: string, to: string) {
+    if (!from || !to) return;
+    try {
+      const out = await orgPost(`/api/${kind}/${op}`, op === "rename" ? { from, to } : { from, into: to });
+      setManageMsg(`${op === "rename" ? "Renamed" : "Merged"} ${from} → ${to}: ${out.bookmarks_updated} bookmarks updated.`);
+      setCategory(""); setPage(1);
+      await loadFacets();
+      await loadBookmarks();
+    } catch (e: any) {
+      setManageMsg(`Failed: ${e.message || e}`);
+    }
+  }
+
+  async function onCapture() {
+    const url = captureUrl.trim();
+    if (!url) return;
+    setCaptureMsg("");
+    try {
+      const r = await fetch("/api/capture", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, channel: "page", collection: category || undefined }),
+      });
+      const out = await r.json();
+      if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
+      setCaptureMsg(out.status === "created"
+        ? `Saved${out.metadata_fetch ? " (title & description fetched)" : ""}.`
+        : "Already in your library.");
+      if (out.status === "created") {
+        setCaptureUrl("");
+        setPage(1);
+        await loadFacets();
+        await loadBookmarks();
+      }
+    } catch (e: any) {
+      setCaptureMsg(`Capture failed: ${e.message || e}`);
+    }
+  }
 
   async function loadFacets() {
     setCats(await get<NameCount[]>("/api/analytics/categories"));
@@ -86,7 +193,12 @@ function Manager() {
     <div className="flex gap-6 items-start">
       <aside className="w-60 shrink-0 space-y-6">
         <div>
-          <h3 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">Collections</h3>
+          <h3 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">
+            Collections
+            <button onClick={() => setManage(!manage)} className="ml-2 normal-case tracking-normal text-cyan-400 hover:underline">
+              {manage ? "done" : "manage"}
+            </button>
+          </h3>
           <ul className="space-y-1 text-sm">
             <li>
               <button onClick={() => { setCategory(""); setPage(1); }}
@@ -96,24 +208,65 @@ function Manager() {
             </li>
             {cats.map((c) => (
               <li key={c.name}>
-                <button onClick={() => { setCategory(c.name); setPage(1); }}
-                  className={`w-full text-left px-2 py-1 rounded ${category === c.name ? "bg-cyan-500/15 text-cyan-300" : "text-slate-300 hover:bg-slate-800"}`}>
+                <button onClick={() => { if (manage) { setSelCol(c.name); setColNew(c.name); } else { setCategory(c.name); setPage(1); } }}
+                  className={`w-full text-left px-2 py-1 rounded ${(manage ? selCol === c.name : category === c.name) ? "bg-cyan-500/15 text-cyan-300" : "text-slate-300 hover:bg-slate-800"}`}>
                   {c.name} <span className="float-right text-slate-500">{c.value}</span>
                 </button>
               </li>
             ))}
           </ul>
+          {manage && selCol && (
+            <div className="mt-3 space-y-2 text-sm bg-slate-900 border border-slate-800 rounded-lg p-3">
+              <div className="text-slate-400">Collection <b className="text-slate-200">{selCol}</b></div>
+              <div className="flex gap-1.5">
+                <input value={colNew} onChange={(e) => setColNew(e.target.value)} placeholder="New name"
+                  className="flex-1 min-w-0 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100" />
+                <button onClick={() => applyOrg("collections", "rename", selCol, colNew.trim())}
+                  className="px-2 py-1 rounded bg-cyan-600 text-white font-bold">Rename</button>
+              </div>
+              <div className="flex gap-1.5">
+                <select value={colMerge} onChange={(e) => setColMerge(e.target.value)}
+                  className="flex-1 min-w-0 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                  <option value="">Merge into…</option>
+                  {cats.filter((c) => c.name !== selCol).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+                </select>
+                <button onClick={() => applyOrg("collections", "merge", selCol, colMerge)}
+                  className="px-2 py-1 rounded bg-slate-700 text-white font-bold">Merge</button>
+              </div>
+            </div>
+          )}
         </div>
         <div>
           <h3 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">Tags</h3>
           <div className="flex flex-wrap gap-1.5">
             {tags.slice(0, 30).map((t) => (
               <button key={t.name} className={chip} title={`${t.value} bookmarks`}
-                onClick={() => { setQ(t.name); setPage(1); loadBookmarks(); }}>
+                onClick={() => { if (manage) { setSelTag(t.name); setTagNew(t.name); } else { setQ(t.name); setPage(1); loadBookmarks(); } }}>
                 {t.name} · {t.value}
               </button>
             ))}
           </div>
+          {manage && selTag && (
+            <div className="mt-3 space-y-2 text-sm bg-slate-900 border border-slate-800 rounded-lg p-3">
+              <div className="text-slate-400">Tag <b className="text-slate-200">{selTag}</b></div>
+              <div className="flex gap-1.5">
+                <input value={tagNew} onChange={(e) => setTagNew(e.target.value)} placeholder="New name"
+                  className="flex-1 min-w-0 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100" />
+                <button onClick={() => applyOrg("tags", "rename", selTag, tagNew.trim())}
+                  className="px-2 py-1 rounded bg-cyan-600 text-white font-bold">Rename</button>
+              </div>
+              <div className="flex gap-1.5">
+                <select value={tagMerge} onChange={(e) => setTagMerge(e.target.value)}
+                  className="flex-1 min-w-0 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                  <option value="">Merge into…</option>
+                  {tags.filter((t) => t.name !== selTag).map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
+                </select>
+                <button onClick={() => applyOrg("tags", "merge", selTag, tagMerge)}
+                  className="px-2 py-1 rounded bg-slate-700 text-white font-bold">Merge</button>
+              </div>
+            </div>
+          )}
+          {manage && manageMsg && <div className="mt-3 text-xs text-slate-400">{manageMsg}</div>}
         </div>
       </aside>
 
@@ -131,6 +284,15 @@ function Manager() {
               Collection: {category} ✕
             </button>
           )}
+        </div>
+
+        <div className="flex gap-2 mb-3">
+          <input value={captureUrl} onChange={(e) => setCaptureUrl(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") onCapture(); }}
+            placeholder="Save a page: paste a URL and press Enter (title & description are fetched for you)"
+            className="flex-1 px-3 py-2 rounded-lg bg-slate-900 border border-cyan-900 text-slate-100 placeholder:text-slate-500" />
+          <button onClick={onCapture} className="px-4 py-2 rounded-lg bg-cyan-600 text-white text-sm font-bold hover:bg-cyan-500">Save</button>
+          {captureMsg && <span className="self-center text-sm text-slate-400">{captureMsg}</span>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 mb-4 text-sm">
@@ -153,14 +315,19 @@ function Manager() {
               {b.short_description && b.short_description !== (b.page_title || b.title) && (
                 <p className="text-sm text-slate-400 mt-1">{b.short_description}</p>
               )}
-              <div className="flex flex-wrap gap-1.5 mt-1.5">
+              <div className="flex flex-wrap gap-1.5 mt-1.5 items-center">
                 {splitCSV(b.category).slice(0, 1).map((c) => (
                   <button key={c} className={chip} onClick={() => { setCategory(c); setPage(1); }}>{c}</button>
                 ))}
                 {splitCSV(b.tags).slice(0, 6).map((t) => (
                   <span key={t} className={chip}>{t}</span>
                 ))}
+                <button onClick={() => setExpandedId(expandedId === b.id ? null : b.id)}
+                  className="text-[11px] text-amber-400/90 hover:underline ml-1">
+                  {expandedId === b.id ? "▾ Highlights" : "▸ Highlights"}
+                </button>
               </div>
+              {expandedId === b.id && <HighlightPanel bookmarkId={b.id} />}
             </li>
           ))}
           {data.bookmarks.length === 0 && <li className="py-8 text-slate-500">No bookmarks match. Import a browser bookmark file to get started.</li>}

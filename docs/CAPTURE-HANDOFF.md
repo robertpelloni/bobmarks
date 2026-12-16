@@ -3,6 +3,7 @@
 For: the HyperNexus lane (owner of `apps/nexus-extension` in TormentNexus).
 From: the bobmarks lane (Bobbybookmarks side chat), Dec 16, 2026 — build slice 1, per the bobmarks CHARTER.
 Status: **spec for coordination — no second extension will be built on this side.** The extension captures; bobmarks stores and organizes. This document is the contract between the two.
+**Update (v1.4.0, Dec 16, 2026):** the rich capture endpoint proposed below is LIVE (`POST /api/capture`, exactly the payload/semantics specified), metadata fetch on save is implemented, and highlights are first-class (see "Highlights" below — the open question is settled: dedicated `highlights` table + API, and a selection capture creates its highlight automatically).
 
 ## Principles
 
@@ -27,7 +28,7 @@ Multipart file field `file` (or raw HTML body) in Netscape bookmark format. Fold
 - `GET /api/bookmarks?q=&category=&page=&per_page=` → `{ bookmarks, total, page, pages }`
 - `GET /api/export/netscape`, `GET /api/export/json` — full-corpus exports.
 
-## Proposed rich capture (slice 2 — this side builds it on your word)
+## Rich capture (LIVE in v1.4.0)
 
 `POST /api/capture` — one endpoint for G1/G2 with the metadata a manager needs:
 
@@ -58,7 +59,10 @@ Semantics:
 - A user-visible capture confirmation that distinguishes *created* vs *already saved* (the two responses above exist for exactly this).
 - No clipboard reads without an explicit user gesture in the extension UI — the channel label is only honest if the gesture model is.
 
+## Highlights (LIVE in v1.4.0)
+
+`GET/POST /api/bookmarks/:id/highlights`, `DELETE /api/highlights/:id`. A `channel: "selection"` capture auto-creates its highlight from the selection text; the selection also lands in `long_description` for search. Settled over text-in-description only, for Karakeep parity.
+
 ## Open questions
 
-- Should captures from the extension skip the research queue (user-saved = already valued) or enter enrichment like imports? Our default: enter the queue; the manager UI shows them immediately either way.
-- Highlights as first-class records (Karakeep parity) vs text-in-description: decide before slice 3 so the schema lands once.
+- Should captures from the extension skip the research queue (user-saved = already valued) or enter enrichment like imports? Current behavior: they enter the queue (`research_level='heuristic'`); the manager UI shows them immediately either way. Flag if the extension side wants a `skip_research` field.
