@@ -1,3 +1,9 @@
+# HANDOFF — v1.3.0 addendum (2026-12-16) — bobmarks
+
+This repo forked from bobbybookmarks on Dec 16, 2026 as **bobmarks**, the bookmarks manager (see `CHARTER.md`). v1.3.0 = build slice 1: Netscape import/export end-to-end, manager-mode Standard UI, capture hand-off spec for the nexus-extension — plus restoration of the buildable v1.2.0 database layer (the Dec 5 leader-sync merge had left `main` not compiling; details in CHANGELOG). The v1.2.0 handoff below stands as the record of the parent line at the fork point.
+
+---
+
 # HANDOFF — v1.2.0 — Executive Protocol: Repository Synchronization & Intelligent Merge
 
 **Date**: `2026-11-12`  

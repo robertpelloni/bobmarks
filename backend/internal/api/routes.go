@@ -456,6 +456,12 @@ func getBookmarks(c *fiber.Ctx) error {
 			where += " AND (url LIKE ? OR short_description LIKE ? OR long_description LIKE ? OR category LIKE ? OR tags LIKE ?)"
 			args = append(args, like, like, like, like, like)
 		}
+		if cat := strings.TrimSpace(c.Query("category", "")); cat != "" {
+			// Category strings are comma-joined; the first segment is the
+			// collection (see the Netscape import mapping in netscape.go).
+			where += " AND (category = ? OR category LIKE ?)"
+			args = append(args, cat, cat+",%")
+		}
 		_ = database.DB.Get(&total, "SELECT COUNT(*) FROM bookmarks"+where, args...)
 		queryArgs := append(append([]interface{}{}, args...), perPage, offset)
 		err := database.DB.Select(&bookmarks, borgBookmarkProjection+where+" ORDER BY innovation_score DESC, id DESC LIMIT ? OFFSET ?", queryArgs...)

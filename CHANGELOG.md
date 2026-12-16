@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.3.0] - 2026-12-16 — bobmarks founding release (build slice 1)
+This repository is **bobmarks**, the bookmarks-manager spinoff of bobbybookmarks (the Borg Intelligence Atlas), founded Dec 16, 2026 — see `CHARTER.md`. The Atlas product continues in the parent repo; this fork's history is shared up to the fork point.
+
+### Added
+- **Netscape bookmark import/export** (`backend/internal/api/netscape.go`): `POST /api/import/netscape` (multipart file or raw body; folder paths → category/tags with browser pseudo-roots stripped; dedupe on URL against DB and within file; every import accounted in `import_sessions`, whose table joins `EnsureSchema`), `GET /api/export/netscape` (full corpus back to the same format), `GET /api/export/json` (stable manager-shaped JSON). Round-trip is lossless on the URL set — proven by `netscape_test.go` (parse, import/dedupe/mapping accounting, export → re-import into a fresh DB, JSON shape), alongside the existing suite.
+- **Manager-mode Standard UI** (`src/main.tsx`): collections sidebar (categories with counts), tag cloud, full-text search, paged bookmark list, in-page Netscape import with result readout, and one-click HTML/JSON export. The inherited Borg intelligence panels remain available behind the **Standard | Full** switch in the header. `GET /api/bookmarks` gained a `category` filter (first-segment/collection match).
+- **Capture hand-off spec** (`docs/CAPTURE-HANDOFF.md`): the API contract for the HyperNexus lane's `apps/nexus-extension` G1/G2 capture — one extension, bobmarks as the store, D-9 honored (clipboard-sourced captures stored unsigned).
+
+### Fixed
+- **Frontend build was broken out of the box** (pre-existing in the parent): `postcss.config.cjs` requires `@tailwindcss/postcss` and `src/index.css` uses Tailwind v4 syntax, but `tailwindcss`, `@tailwindcss/postcss`, and `autoprefixer` were missing from `package.json` — added as devDependencies; `node build-render.js` now completes. Also, `src/main.tsx` never imported `index.css`, so the built page shipped without any Tailwind styles — the import is now in place and the CSS bundle is emitted and served (verified live: page, CSS asset, and API all 200 against the real corpus).
+- **Build breakage inherited from the parent's Dec 5 leader-sync merge** (`2f9678e3`): the merge spliced the Nov 7 WIP generation of `backend/internal/database/db.go` and `backend/cmd/api/main.go` (ResolvedDBPath/hud) into the v1.2.0 generation (ResolveRootPath/dist), leaving `main` not compiling (undefined `DetectSchema`/`IsBorgSchema`, an out-of-scope `MustExec`, duplicate static routes). Both files are restored to their `9fc00275` (v1.2.0) state, which matches `routes.go` and the test suite. The parent repo carries the same breakage as of this writing — flagged to the Atlas lane, not fixed there (not this repo's call).
+
+### Known conditions
+- `src/App.tsx` (the dual-HUD app) is **not wired into the built page**: `index.html` loads `src/main.tsx`, and `package.json` does not declare the HUDs' dependencies (axios, react-query, lucide). Pre-existing in the parent at fork time; the manager UI therefore lives in `main.tsx`, and the HUDs remain source-only until someone funds their build reconciliation.
+- The Go module is still named `bobbybookmarks` and the built binary still answers to the parent's names in places; a rename pass is deliberately deferred (cosmetic, and every rename is a chance to break a path).
+
 ## [v1.2.0] - 2026-11-12
 ### Added
 - **Dual-HUD React 19 / TypeScript Frontend Restored (`src/`)**: Restored and reconciled both overlapping frontend implementations dropped during an earlier branch merge — `src/CyberKineticHud.tsx` (Cyber Intelligence Kinetic HUD) and `src/CleanUtilityHud.tsx` (Clean Utility Interface) — behind a live HUD mode switcher in `src/App.tsx`, plus a complete `Terminal` view displaying real-time kernel logs, Capability Atlas v8 layer metrics, and Phase 2 Skill Engine stats.
