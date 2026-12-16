@@ -91,10 +91,20 @@ func createCapture(c *fiber.Ctx) error {
 
 	ensureCaptureTables()
 
-	// Dedupe: the store's job. Re-capture answers with the existing record.
+	capturedAt := time.Now()
+	if body.CapturedAt != "" {
+		if t, err := time.Parse(time.RFC3339, body.CapturedAt); err == nil {
+			capturedAt = t
+		}
+	}
+
+	// Dedupe + merge-on-recapture (slice 3): re-capturing a known URL merges
+	// what the new capture brings — empty fields are filled, tags are unioned,
+	// a selection becomes a highlight — and NEVER overwrites curated text.
+	// If the recapture brings nothing new, it is a plain "exists".
 	var existingID int
 	if err := database.DB.Get(&existingID, "SELECT id FROM bookmarks WHERE url = ?", rawURL); err == nil && existingID > 0 {
-		return c.JSON(fiber.Map{"status": "exists", "id": existingID})
+		return mergeRecapture(c, existingID, body, channel, capturedAt)
 	}
 
 	title := strings.TrimSpace(body.Title)
@@ -122,12 +132,6 @@ func createCapture(c *fiber.Ctx) error {
 	longDesc := strings.TrimSpace(body.Selection)
 	if longDesc == "" {
 		longDesc = description
-	}
-	capturedAt := time.Now()
-	if body.CapturedAt != "" {
-		if t, err := time.Parse(time.RFC3339, body.CapturedAt); err == nil {
-			capturedAt = t
-		}
 	}
 
 	var bookmarkID int64
@@ -172,6 +176,99 @@ func createCapture(c *fiber.Ctx) error {
 		"channel":        channel,
 		"metadata_fetch": metaFetched,
 		"highlight_id":   highlightID,
+	})
+}
+
+// mergeRecapture applies slice-3 merge semantics to an existing bookmark:
+// fill empty fields only, union tags, adopt a real collection over the
+// default "Captured", turn a selection into a highlight. Curated (non-empty)
+// fields are never overwritten.
+func mergeRecapture(c *fiber.Ctx, id int, body capturePayload, channel string, capturedAt time.Time) error {
+	merged := []string{}
+
+	if database.IsBorgSchema {
+		var cur struct {
+			Category        string `db:"category"`
+			ShortDescription string `db:"short_description"`
+			LongDescription string `db:"long_description"`
+			Tags            string `db:"tags"`
+		}
+		if err := database.DB.Get(&cur, "SELECT COALESCE(category,'') AS category, COALESCE(short_description,'') AS short_description, COALESCE(long_description,'') AS long_description, COALESCE(tags,'') AS tags FROM bookmarks WHERE id = ?", id); err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
+
+		if cur.ShortDescription == "" && strings.TrimSpace(body.Title) != "" {
+			if _, err := database.DB.Exec("UPDATE bookmarks SET short_description = ? WHERE id = ?", strings.TrimSpace(body.Title), id); err == nil {
+				merged = append(merged, "title")
+			}
+		}
+		newLong := strings.TrimSpace(body.Selection)
+		if newLong == "" {
+			newLong = strings.TrimSpace(body.Description)
+		}
+		if cur.LongDescription == "" && newLong != "" {
+			if _, err := database.DB.Exec("UPDATE bookmarks SET long_description = ? WHERE id = ?", newLong, id); err == nil {
+				merged = append(merged, "description")
+			}
+		}
+		if len(body.Tags) > 0 {
+			existing := splitCSV(cur.Tags)
+			union := cleanTagList(append(existing, body.Tags...))
+			if len(union) > len(existing) {
+				if _, err := database.DB.Exec("UPDATE bookmarks SET tags = ? WHERE id = ?", strings.Join(union, ","), id); err == nil {
+					merged = append(merged, "tags")
+				}
+			}
+		}
+		if col := strings.TrimSpace(body.Collection); col != "" && col != "Captured" &&
+			(cur.Category == "" || cur.Category == "Captured") {
+			if _, err := database.DB.Exec("UPDATE bookmarks SET category = ? WHERE id = ?", col, id); err == nil {
+				merged = append(merged, "collection")
+			}
+		}
+	} else {
+		var cur struct {
+			Title       string `db:"title"`
+			Description string `db:"page_description"`
+		}
+		if err := database.DB.Get(&cur, "SELECT COALESCE(title,'') AS title, COALESCE(page_description,'') AS page_description FROM bookmarks WHERE id = ?", id); err == nil {
+			if cur.Title == "" && strings.TrimSpace(body.Title) != "" {
+				if _, err := database.DB.Exec("UPDATE bookmarks SET title = ?, page_title = ? WHERE id = ?", strings.TrimSpace(body.Title), strings.TrimSpace(body.Title), id); err == nil {
+					merged = append(merged, "title")
+				}
+			}
+			if cur.Description == "" && strings.TrimSpace(body.Description) != "" {
+				if _, err := database.DB.Exec("UPDATE bookmarks SET page_description = ? WHERE id = ?", strings.TrimSpace(body.Description), id); err == nil {
+					merged = append(merged, "description")
+				}
+			}
+		}
+	}
+
+	// A selection is new content even when every field was already filled.
+	var highlightID int64
+	if channel == "selection" && strings.TrimSpace(body.Selection) != "" {
+		if res, err := database.DB.Exec("INSERT INTO highlights (bookmark_id, text) VALUES (?, ?)", id, strings.TrimSpace(body.Selection)); err == nil {
+			highlightID, _ = res.LastInsertId()
+			merged = append(merged, "highlight")
+		}
+	}
+
+	// Provenance follows the latest capture.
+	_, _ = database.DB.Exec(
+		"INSERT OR REPLACE INTO capture_meta (bookmark_id, channel, captured_at, workspace) VALUES (?, ?, ?, ?)",
+		id, channel, capturedAt, body.Workspace,
+	)
+
+	status := "exists"
+	if len(merged) > 0 {
+		status = "merged"
+	}
+	return c.JSON(fiber.Map{
+		"status":        status,
+		"id":            id,
+		"merged_fields": merged,
+		"highlight_id":  highlightID,
 	})
 }
 

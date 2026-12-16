@@ -48,7 +48,7 @@ Multipart file field `file` (or raw HTML body) in Netscape bookmark format. Fold
 
 Semantics:
 - New URL → stored with `research_level='heuristic'` (the enrichment queue picks it up like any import); response `201 { status: "created", id }`.
-- Existing URL → nothing overwritten; response `200 { status: "exists", id }`. (Merge/enrich-on-recapture is a later slice; say so if you need it sooner.)
+- Existing URL → **merge-on-recapture** (slice 3a, v1.5.0): empty fields are filled from the new capture, tags are unioned, a real collection replaces the default "Captured", and a selection becomes a highlight — curated (non-empty) fields are NEVER overwritten. Response `200 { status: "merged", id, merged_fields: [...] }`, or `200 { status: "exists", id }` when the recapture brought nothing new.
 - `channel: "clipboard"` → stored with **no signature fields, ever** (D-9), and the record is marked so any future signing feature skips it by construction, not by policy check.
 - Invalid/missing URL → `400 { error }`. Non-http(s) schemes are rejected except `about:`/`file:` which are refused with a distinct error so the extension can message the user.
 
