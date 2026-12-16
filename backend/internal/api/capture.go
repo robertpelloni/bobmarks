@@ -138,7 +138,7 @@ func createCapture(c *fiber.Ctx) error {
 	if database.IsBorgSchema {
 		res, err := database.DB.Exec(
 			"INSERT INTO bookmarks (url, category, short_description, long_description, tags, created_at, research_level) VALUES (?, ?, ?, ?, ?, ?, 'heuristic')",
-			rawURL, collection, title, longDesc, strings.Join(cleanTagList(body.Tags), ","), capturedAt,
+			rawURL, collection, title, longDesc, strings.Join(cleanTagList(body.Tags), ","), capturedAt.Format("2006-01-02 15:04:05"),
 		)
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -157,7 +157,7 @@ func createCapture(c *fiber.Ctx) error {
 
 	_, _ = database.DB.Exec(
 		"INSERT OR REPLACE INTO capture_meta (bookmark_id, channel, captured_at, workspace) VALUES (?, ?, ?, ?)",
-		bookmarkID, channel, capturedAt, body.Workspace,
+		bookmarkID, channel, capturedAt.Format("2006-01-02 15:04:05"), body.Workspace,
 	)
 
 	// A selection capture is also a highlight — first-class as of slice 2.
@@ -257,7 +257,7 @@ func mergeRecapture(c *fiber.Ctx, id int, body capturePayload, channel string, c
 	// Provenance follows the latest capture.
 	_, _ = database.DB.Exec(
 		"INSERT OR REPLACE INTO capture_meta (bookmark_id, channel, captured_at, workspace) VALUES (?, ?, ?, ?)",
-		id, channel, capturedAt, body.Workspace,
+		id, channel, capturedAt.Format("2006-01-02 15:04:05"), body.Workspace,
 	)
 
 	status := "exists"

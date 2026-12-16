@@ -94,7 +94,7 @@ func checkOneURL(ctx context.Context, rawURL string, timeout time.Duration) link
 func storeLinkResult(bookmarkID int, res linkResult) {
 	_, _ = database.DB.Exec(
 		"INSERT OR REPLACE INTO link_checks (bookmark_id, status, http_code, final_url, error, checked_at) VALUES (?, ?, ?, ?, ?, ?)",
-		bookmarkID, res.Status, res.HTTPCode, res.FinalURL, res.Err, time.Now(),
+		bookmarkID, res.Status, res.HTTPCode, res.FinalURL, res.Err, time.Now().Format("2006-01-02 15:04:05"),
 	)
 }
 
