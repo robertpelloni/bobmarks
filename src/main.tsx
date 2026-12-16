@@ -103,6 +103,34 @@ function Manager() {
   const [tagNew, setTagNew] = useState("");
   const [tagMerge, setTagMerge] = useState("");
   const [manageMsg, setManageMsg] = useState("");
+  const [lc, setLc] = useState<any>(null);
+  const [deadMode, setDeadMode] = useState(false);
+  const [deadRows, setDeadRows] = useState<any[]>([]);
+
+  async function pollLinkCheck() {
+    for (;;) {
+      const st: any = await get("/api/linkcheck/status");
+      setLc(st);
+      if (!st.run?.running) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+
+  async function startLinkCheck() {
+    const r = await fetch("/api/linkcheck/start", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ limit: 500, timeout_ms: 6000, concurrency: 12 }),
+    });
+    if (r.status === 409) { pollLinkCheck(); return; }
+    if (!r.ok) { setLc({ error: `start failed: HTTP ${r.status}` }); return; }
+    pollLinkCheck();
+  }
+
+  async function showDead() {
+    const out: any = await get("/api/linkcheck/dead?limit=200");
+    setDeadRows(out.dead || []);
+    setDeadMode(true);
+  }
 
   async function orgPost(path: string, payload: any) {
     const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
@@ -305,6 +333,37 @@ function Manager() {
           {importMsg && <span className="text-slate-400">{importMsg}</span>}
         </div>
 
+        <div className="flex flex-wrap items-center gap-2 mb-4 text-sm">
+          <button onClick={startLinkCheck} disabled={lc?.run?.running}
+            className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 disabled:opacity-50">
+            {lc?.run?.running ? `Checking… ${lc.run.checked}/${lc.run.total}` : "Check links (first 500)"}
+          </button>
+          <button onClick={showDead} className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700">
+            Show dead links{lc?.stored?.dead ? ` (${lc.stored.dead})` : ""}
+          </button>
+          {deadMode && (
+            <button onClick={() => setDeadMode(false)} className="px-3 py-2 rounded-lg bg-cyan-600 text-white font-bold">← Back to library</button>
+          )}
+          {lc && !lc.run?.running && lc.run?.checked > 0 && (
+            <span className="text-slate-400">Last run: {lc.run.alive} alive · {lc.run.dead} dead · {lc.run.errors} unreachable/other</span>
+          )}
+          {lc?.error && <span className="text-red-400">{lc.error}</span>}
+        </div>
+
+        {deadMode ? (
+          <ul className="divide-y divide-slate-800">
+            {deadRows.map((d) => (
+              <li key={d.id} className="py-3">
+                <a href={d.url} target="_blank" rel="noreferrer" className="text-red-300 font-semibold hover:underline">{d.title || d.url}</a>
+                <span className="ml-2 text-xs px-2 py-0.5 rounded-full bg-red-950 border border-red-800 text-red-300">HTTP {d.http_code}</span>
+                <div className="text-xs text-slate-500 truncate">{d.url}</div>
+                <div className="text-xs text-slate-600">confirmed dead · checked {d.checked_at}</div>
+              </li>
+            ))}
+            {deadRows.length === 0 && <li className="py-8 text-slate-500">No confirmed-dead links yet. Run a check first — only 404/410 count as dead; unreachable sites are reported separately.</li>}
+          </ul>
+        ) : (
+        <>
         <ul className="divide-y divide-slate-800">
           {data.bookmarks.map((b) => (
             <li key={b.id} className="py-3">
@@ -338,6 +397,8 @@ function Manager() {
           <span>Page {page} of {Math.max(1, data.pages)} · {data.total} bookmarks</span>
           <button disabled={page >= data.pages} onClick={() => setPage(page + 1)} className="px-3 py-1.5 rounded bg-slate-800 border border-slate-700 disabled:opacity-40">Next →</button>
         </div>
+        </>
+        )}
       </section>
     </div>
   );

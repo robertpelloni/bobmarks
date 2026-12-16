@@ -44,6 +44,7 @@ func setupNetscapeApp(t *testing.T) *fiber.App {
 	if err != nil {
 		t.Fatalf("open in-memory db: %v", err)
 	}
+	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
 	database.DB = db
 	database.BorgDB = nil

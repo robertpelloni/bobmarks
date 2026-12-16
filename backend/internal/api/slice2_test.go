@@ -21,6 +21,9 @@ func setupSlice2App(t *testing.T) *fiber.App {
 	if err != nil {
 		t.Fatalf("open in-memory db: %v", err)
 	}
+	// A :memory: database lives per-connection; pin the pool to one
+	// connection so concurrent handlers/goroutines see the same database.
+	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
 	database.DB = db
 	database.BorgDB = nil

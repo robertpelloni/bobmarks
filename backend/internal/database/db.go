@@ -158,6 +158,14 @@ func EnsureSchema() {
 		text TEXT NOT NULL,
 		note TEXT,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE IF NOT EXISTS link_checks (
+		bookmark_id INTEGER PRIMARY KEY,
+		status TEXT,
+		http_code INTEGER,
+		final_url TEXT,
+		error TEXT,
+		checked_at DATETIME
 	);`
 	DB.MustExec(auxSchema)
 }
