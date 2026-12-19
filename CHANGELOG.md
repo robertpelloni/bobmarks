@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.7.1] - 2026-12-19 — real dedupe + honest stubs
+### Added
+- **`POST /api/bookmarks/deduplicate` is real.** Normalized-URL dedupe (Go port of `deduplicator.normalize_url`: lowercase scheme/host, drop default ports and tracking params, sort remaining query pairs, strip fragment and trailing slash) marks later rows whose normalized URL already appeared; the earliest id always wins so curated metadata is never discarded. Re-runnable (unmarks rows that are no longer duplicates). New `is_duplicate` column via the standard `EnsureSchema` `ALTER TABLE` pattern. The manager button previously called a stub that returned `{"status":"ok"}` without touching the database.
+
+### Fixed
+- **Silent no-ops removed (Zero-Ambiguity rule).** `POST /api/research/start`, `POST /api/research/stop`, and `POST /api/categories/refresh` were wired to UI buttons but returned fake `{"status":"ok"}`. They now return `501` with `{"status":"not_implemented","error":"…"}` so the control tells the truth. The manager `post()` helper and both HUD click handlers surface the message instead of pretending success. Buttons stay visible (never delete/narrow a feature to make a surface pass); backing work is listed in `TODO.md`.
+
+### Docs
+- `TODO.md` rewritten to manager scope — Atlas-only work (links_backlog drain, `atlas.html` regen, `borg_skills.py` telemetry) moved off this repo's list per `CHARTER.md`.
+- `CHARTER.md` parity section updated to Robert's Dec 18 22:41 **One UI by Default** FINAL ruling (supersedes the Dec 9 Standard/Full doctrine and the Dec 18 morning always-show removal).
+
 ## [v1.7.0] - 2026-12-16 — cover image storage
 ### Added
 - **Cover-image URLs are now stored and preserved end to end.** New `cover` column on bookmarks (startup migration, same pattern as `archived`/`workspace`), surfaced in the API model and the Borg projection. Preservation paths: the Netscape parser reads Raindrop's `DATA-COVER` attribute; import and sync inserts store it; Netscape export re-emits `DATA-COVER` so covers survive round trips; `POST /api/capture` accepts an optional `cover` (stored on create, fills-if-empty on merge-on-recapture, reported in `merged_fields`); the Raindrop CSV enrichment fills covers under the same fill-only rule and reports `covers_filled`. Ordered after the Dec 16 Raindrop import dropped 3,143 cover URLs for lack of a field. Backfill for those rows runs through the enrichment endpoint (allowlist-scoped); see the migration notes.

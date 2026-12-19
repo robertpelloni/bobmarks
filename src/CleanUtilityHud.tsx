@@ -367,13 +367,13 @@ export function CleanUtilityHud({ onSwitchMode }: { onSwitchMode?: () => void })
                       
                       <div className="mt-6 pt-6 border-t border-slate-100 space-y-2">
                          <button 
-                           onClick={() => axios.post('/api/research/start')}
+                           onClick={() => axios.post('/api/research/start').catch((e) => alert(e.response?.data?.error || 'Start Research not implemented'))}
                            className="w-full py-2 bg-blue-600 text-white rounded-md text-xs font-bold hover:bg-blue-700 active:scale-[0.98] transition-all"
                          >
                            {workerStatus?.running ? 'Engine Running' : 'Start Research'}
                          </button>
                          <button 
-                           onClick={() => axios.post('/api/research/stop')}
+                           onClick={() => axios.post('/api/research/stop').catch((e) => alert(e.response?.data?.error || 'Stop Research not implemented'))}
                            className="w-full py-2 bg-white border border-slate-200 text-slate-700 rounded-md text-xs font-bold hover:bg-slate-50 active:scale-[0.98] transition-all"
                          >
                            Stop Engine

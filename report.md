@@ -42,3 +42,25 @@
 
 - Next cycle runs the builder loop on `prompt-cycle.txt` from step 1 of the MASTER DIRECTIVE (Tier 1: queue drain / skills telemetry / Go worker port).
 - Blocker for the adoption itself: hash mismatch above â€” Robert or owning side chat to confirm or supply byte-exact v3.
+
+## [2026-12-19] Builder loop cycle 1 — v1.7.1 real dedupe + honest stubs
+
+**Tier 1 this cycle:** Zero-Ambiguity defect class (silent no-op handlers) + doc governance (stale TODO/CHARTER vs. Dec 18 One UI ruling).
+
+### Verified deltas
+
+- **`POST /api/bookmarks/deduplicate` is real** (was a silent `{"status":"ok"}` stub). Normalized-URL dedupe, earliest id wins, re-runnable. Unit tests: `TestNormalizeURL`, `TestDeduplicateBookmarksReal` — **verified** (`go test ./internal/...` green).
+- **Honest stubs:** `research/start`, `research/stop`, `categories/refresh` now return `501 not_implemented` with a message. `TestUnimplementedStubsAreHonest` asserts 501 (not fake 200) — **verified**. Manager `post()` and both HUD click handlers surface the error.
+- **`is_duplicate` column** added via `EnsureSchema` ALTER TABLE (same pattern as `archived`/`workspace`/`cover`).
+- **Builds:** `go build -buildvcs=false -o bobby-api.exe ./cmd/api` OK; `node build-render.js` OK — **verified**.
+- **Docs:** `TODO.md` rewritten to manager scope (Atlas-only drain/atlas.html/borg_skills items removed per `CHARTER.md`). `CHARTER.md` parity frame + item 6 updated to One UI by Default (Dec 18 22:41). Version bumped to **v1.7.1** (`VERSION.md`, `package.json`, `index.html`, `CHANGELOG.md`).
+
+### Known conditions
+
+- `TestLiveRealDatabasesIntegration` still dirties `bookmarks.db` (adds `is_duplicate` via `EnsureSchema`). Restored with `git checkout -- bookmarks.db` after the run — same known condition as v1.4.0.
+
+### Still blocked / open
+
+- `prompt-cycle.txt` hash mismatch (`96F3FA94…` vs expected `33c2adec…`) — awaiting byte-exact source.
+- Dependabot: 12 advisories (1 critical, 2 high) — needs a dep-bump pass behind a green build.
+- Next cycle candidates: FTS5 search depth (TODO), semantic search surface, implement-or-retire research worker controls.

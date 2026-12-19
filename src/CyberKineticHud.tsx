@@ -460,14 +460,14 @@ export function CyberKineticHud({ onSwitchMode }: { onSwitchMode?: () => void })
                       
                       <div className="mt-8 pt-6 border-t border-white/5 space-y-4">
                          <button 
-                           onClick={() => axios.post('/api/research/start')}
+                           onClick={() => axios.post('/api/research/start').catch((e) => alert(e.response?.data?.error || 'Start Research not implemented'))}
                            className="group/btn w-full py-3.5 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-xl text-[10px] font-black tracking-[0.2em] uppercase hover:bg-emerald-500/20 active:scale-[0.98] transition-all shadow-[0_0_15px_rgba(16,185,129,0.05)] flex items-center justify-center gap-3"
                          >
                            <Activity size={14} className="group-hover/btn:animate-pulse" />
                            {workerStatus?.running ? 'ENGINE_ONLINE' : 'INITIATE_RESEARCH'}
                          </button>
                          <button 
-                           onClick={() => axios.post('/api/research/stop')}
+                           onClick={() => axios.post('/api/research/stop').catch((e) => alert(e.response?.data?.error || 'Stop Research not implemented'))}
                            className="group/btn w-full py-3.5 bg-rose-500/10 border border-rose-500/20 text-rose-400 rounded-xl text-[10px] font-black tracking-[0.2em] uppercase hover:bg-rose-500/20 active:scale-[0.98] transition-all shadow-[0_0_15px_rgba(244,63,94,0.05)] flex items-center justify-center gap-3"
                          >
                            <Shield size={14} />

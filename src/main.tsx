@@ -495,8 +495,13 @@ function IntelPanels() {
 
   useEffect(() => { load(); }, []);
 
-  async function post(p: string) {
-    await fetch("/api/" + p, { method: "POST" });
+  async function post(p: string, label: string) {
+    const r = await fetch("/api/" + p, { method: "POST" });
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      alert(label + ": " + (body.error || body.status || ("HTTP " + r.status)));
+      return;
+    }
     load();
   }
 
@@ -519,10 +524,10 @@ function IntelPanels() {
     <div>
       <div title="Worker controls">
         <button className="btn" onClick={load} title="Reload every panel">Refresh</button>
-        <button className="btn" onClick={() => post("research/start")} title="Resume research">Start Research</button>
-        <button className="btn" onClick={() => post("research/stop")} title="Pause research">Stop Research</button>
-        <button className="btn" onClick={() => post("bookmarks/deduplicate")} title="Run deduplication">Deduplicate</button>
-        <button className="btn" onClick={() => post("categories/refresh")} title="Rebuild clusters">Refresh Categories</button>
+        <button className="btn" onClick={() => post("research/start", "Start Research")} title="Not implemented in this build — reports why instead of silently no-oping">Start Research</button>
+        <button className="btn" onClick={() => post("research/stop", "Stop Research")} title="Not implemented in this build — reports why instead of silently no-oping">Stop Research</button>
+        <button className="btn" onClick={() => post("bookmarks/deduplicate", "Deduplicate")} title="Mark later rows whose normalized URL already exists (earliest row wins)">Deduplicate</button>
+        <button className="btn" onClick={() => post("categories/refresh", "Refresh Categories")} title="Not implemented in this build — reports why instead of silently no-oping">Refresh Categories</button>
         <span className="muted">{status ? "worker: " + status.worker_mode : "loading"}</span>
       </div>
       <div className="grid">

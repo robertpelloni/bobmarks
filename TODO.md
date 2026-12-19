@@ -1,17 +1,23 @@
-# Immediate Short-Term Tasks & Bug Fixes (v1.2.0)
+# Immediate Short-Term Tasks & Bug Fixes (v1.7.0)
 
-## Data Recovery & Retention
-- [x] Restore `tormentnexus.db` (687 sessions, 57,144 memories, 17,341 `links_backlog` URLs) and `catalog.db` (3,984 MCP entries).
-- [x] Recover stashed `.jules/` architecture memory and session transcripts (`stash@{0}`) and ensure `.pi/`, `.pi-lens/`, `.jules/`, `.tormentnexus/`, and all primary `.db` / queue files are tracked in Git.
-- [x] Implement Phase 3a (`scripts/rebuild_prompts.py` -> `data/prompt_library.db`) and PR #1 Public Registry exporter (`scripts/generate_public_registry.py` -> `exports/public_registry.html`).
-- [x] Implement Phase 9 (`.github/workflows/deploy-landing.yml` CI/CD for Cloudflare Pages).
+Scope is **bobmarks** (bookmarks manager) per `CHARTER.md`. Atlas-only assets (`atlas.db`, `catalog.db`, `tormentnexus.db`, `borg.db`, links_backlog, `atlas.html`, harness curation) stay in the bobbybookmarks lane and are **not** on this list.
 
-## Codebase Reconciliation & Maintenance
-- [x] Restore missing React 19 / TypeScript frontend (`src/`, `package.json`, Vite/Tailwind v4 configs) and retain both `CyberKineticHud` and `CleanUtilityHud` implementations with live mode switching.
-- [x] Upgrade `backend/internal/api` and `backend/internal/database` for full dual-schema compatibility (Borg + Legacy), `/api/skills`, `/api/atlas/summary`, and `/api/analytics/nebula`.
-- [x] Fix `start.bat`, `Dockerfile`, and add `build.bat` for unified Go + Vite builds without purging existing binaries.
+## Done (manager line)
 
-## Next Up
-- [ ] Drain newly queued links in `incoming_resources.txt`, `_new_to_process.txt`, and `reprocess_queue.txt` via `deep_research.py` / `_research_worker_v3.py` and regenerate `atlas.html` (`_gen_atlas_v8.py`).
-- [ ] Record live `borg_skills.py` execution telemetry directly into `borg.db:skill_executions` so win-rates populate in the HUD `Terminal` tab.
-- [ ] Port active Python LLM scraping/enrichment logic into `backend/internal/worker/main.go` as an optional native Go worker mode.
+- [x] Netscape import/export + JSON round-trip (v1.3.0)
+- [x] Rich capture endpoint, metadata fetch, highlights, collections/tags management (v1.4.0)
+- [x] Merge-on-recapture, dead-link checker, browser-bookmark sync, workspaces + bearer-key auth (v1.5.0)
+- [x] Raindrop CSV enrichment (v1.6.0); atlas summary layers join fix (v1.6.2)
+- [x] Cover-image storage across preservation paths (v1.7.0)
+- [x] **URL dedupe** (`POST /api/bookmarks/deduplicate`) — normalized-URL marking, earliest row wins, re-runnable. Replaces the prior silent no-op stub (v1.7.1).
+- [x] **Honest stubs** — `research/start`, `research/stop`, `categories/refresh` now return `501 not_implemented` with a message instead of fake `{"status":"ok"}` (Zero-Ambiguity rule).
+
+## Next Up (manager scope)
+
+- [ ] **Search depth** — `GET /api/bookmarks?q=` is LIKE over url/title/description/tags. Add SQLite FTS5 over title + long_description + notes so search matches Karakeep/Raindrop full-text parity; keep the one-box UX.
+- [ ] **Semantic search** — surface the existing embeddings/nebula clusters as a search mode behind the same box (charter item 4); embeddings already live in `bookmarks.db`.
+- [ ] **Smart lists / rule engine** (Karakeep parity) — auto-organize by tag/collection rules; charter item 3 tail.
+- [ ] **Implement or retire research worker controls** — `research/start|stop` are wired in the dual-HUDs but have no backing worker in this build (currently honest 501). Either port the enrichment worker (`backend/internal/worker`) into a real lifecycle or drop the controls from the manager face and leave the Borg HUDs as the only caller.
+- [ ] **Implement `categories/refresh`** — rebuild category counts from tags/collections, or retire the control the same way.
+- [ ] **Dependabot**: 12 open advisories on `main` (1 critical, 2 high) — merge the two `npm_and_yarn` bump branches behind a green build.
+- [ ] **prompt-cycle.txt hash** — reconstructed file does not match the owner-stated v3 digest (`33c2adec…`); awaiting byte-exact source (see `report.md`).

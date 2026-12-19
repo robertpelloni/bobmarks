@@ -568,8 +568,20 @@ func getResearchStatus(c *fiber.Ctx) error {
 	})
 }
 
-func startWorker(c *fiber.Ctx) error { return c.JSON(fiber.Map{"status": "ok"}) }
-func stopWorker(c *fiber.Ctx) error  { return c.JSON(fiber.Map{"status": "ok"}) }
+// notImplemented is the honest answer for Borg-era controls that still have
+// no backing implementation in the manager build. Returning 200 here would be
+// a silent no-op (Zero-Ambiguity rule); the button stays visible and the
+// caller sees why nothing happened.
+func notImplemented(c *fiber.Ctx, feature string) error {
+	return c.Status(fiber.StatusNotImplemented).JSON(fiber.Map{
+		"status":  "not_implemented",
+		"feature": feature,
+		"error":   feature + " is not implemented in this build",
+	})
+}
+
+func startWorker(c *fiber.Ctx) error { return notImplemented(c, "research start") }
+func stopWorker(c *fiber.Ctx) error  { return notImplemented(c, "research stop") }
 
 var urlRegex = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `\)]+`)
 
@@ -616,8 +628,7 @@ func importBookmarks(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"status": "ok", "matched": len(matches), "inserted": inserted})
 }
 
-func refreshCategories(c *fiber.Ctx) error    { return c.JSON(fiber.Map{"status": "ok"}) }
-func deduplicateBookmarks(c *fiber.Ctx) error { return c.JSON(fiber.Map{"status": "ok"}) }
+func refreshCategories(c *fiber.Ctx) error { return notImplemented(c, "categories refresh") }
 
 func downloadDatabase(c *fiber.Ctx) error {
 	dbPath := database.BookmarksDBPath

@@ -15,7 +15,7 @@ Main confirmed the shape with Robert, and this lane's verified record backs it: 
 | **bookmarks.db corpus + schema** — 10,820 bookmarks (verified Nov 17, 2026) | A real, populated bookmark collection on day one — no cold start. The schema (source, category, timestamps) is a manager's schema that grew up inside a research tool. |
 | **Go API** — Fiber backend, pure-Go SQLite (`CGO_ENABLED=0`), incl. **POST /api/bookmarks** | The manager's backend already exists and already accepts bookmark creation. Same stack discipline as the family: Go native. |
 | **Enrichment pipeline** — 3,942 embeddings, LanceDB vector store, 17 nebula clusters, category/tag logic | This is the manager's AI organization layer (auto-tagging, semantic grouping) — the thing Karakeep sells as its headline feature, already built here in embryo. |
-| **Dual-HUD React frontend** (CyberKinetic + CleanUtility behind a runtime switcher) | The UI starting point — and the switcher is the natural mechanism for the parity directive's Standard/Full modes (below). |
+| **Dual-HUD React frontend** (CyberKinetic + CleanUtility behind a runtime switcher) | The UI starting point. The switcher is a **theme/layout choice**, not a capability gate — per Robert's Dec 18 22:41 One UI by Default ruling, nothing is hidden behind a mode. |
 | **Import/export plumbing + research workers' lineage** | The corpus itself arrived via Reddit/GitHub/HN/Google imports — ingestion is in this codebase's blood. |
 
 ## What stays Atlas-only (does NOT come over)
@@ -28,7 +28,7 @@ Main confirmed the shape with Robert, and this lane's verified record backs it: 
 
 ## What's NEW — what makes it a manager, not an atlas
 
-Parity frame first (Robert's parity-by-default directive, Dec 9, 2026): the default surface matches competitor layout/function element-for-element; everything beyond parity is built but hidden behind the Standard/Full switch.
+Parity frame (Robert's Dec 18 2026 **22:41 FINAL ruling — One UI by Default**, which supersedes both the Dec 9 Standard/Advanced doctrine and the Dec 18 morning always-show removal): the surface matches competitor layout/function element-for-element; **default is ONE interface** — every capability lives on the single surface, organized with tabs/sections/ordering (organizing is not hiding). A Simple/Advanced split is the exception, ruled per surface by Robert, never a blanket mode system or feature-flag tier. Never delete, disable, or narrow a feature to make a surface pass; fix the backing until reality matches the surface.
 
 **The direct competitors:**
 - **Raindrop.io** (SaaS benchmark) — nested collections, tags, highlights, full-text search over page content, apps on every platform, browser extensions, public collection pages, robust API. The consumer-gold-standard organization UX.
@@ -42,7 +42,7 @@ Parity frame first (Robert's parity-by-default directive, Dec 9, 2026): the defa
 3. **Organization UX** — collections/lists + tags as first-class, user-facing concepts (the Atlas's comma-joined multi-category strings — 18% "Other" — get migrated into real collections/tags); favorites, archive, notes, highlights; dedupe + dead-link checking (the corpus's known quality issues become the manager's cleanup tooling).
 4. **Search** — full-text over titles/URLs/notes/extracted text + semantic search over the existing embeddings, one search box, competitor-parity behavior.
 5. **Metadata fetch on save** — title/description/preview image auto-fetch (Karakeep/Raindrop parity), so a bare URL becomes a real bookmark.
-6. **Parity modes** — Standard view (default) = competitor-equivalent manager layout; Full view = the Borg-derived extras (nebula/cluster visualization, enrichment internals) available on the switch, hidden by default, per the Dec 9 directive. CDP click-through testing with clear labels/hints/tooltips applies to every surface, as everywhere in the fleet.
+6. **One UI by Default (Dec 18 22:41 ruling)** — a single manager surface carrying competitor parity **and** the Borg-derived extras (nebula/cluster visualization, enrichment internals) organized into sections, not hidden behind a mode. Simple/Advanced splits only case-by-case as ruled per surface by Robert. CDP click-through testing with clear labels/hints/tooltips applies to every surface, as everywhere in the fleet.
 
 ## First build slice (proposed)
 

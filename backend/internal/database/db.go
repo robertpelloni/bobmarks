@@ -186,5 +186,8 @@ func EnsureSchema() {
 	// Slice 3d: workspace ownership on existing databases.
 	_, _ = DB.Exec("ALTER TABLE bookmarks ADD COLUMN workspace TEXT DEFAULT 'default'")
 	_, _ = DB.Exec("ALTER TABLE bookmarks ADD COLUMN cover TEXT DEFAULT ''")
+	// Dedupe flag for the manager's POST /api/bookmarks/deduplicate. Borg
+	// schema predates it; ADD COLUMN is a no-op error once the column exists.
+	_, _ = DB.Exec("ALTER TABLE bookmarks ADD COLUMN is_duplicate INTEGER DEFAULT 0")
 	DB.MustExec(auxSchema)
 }
