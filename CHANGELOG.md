@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.7.3] - 2026-12-19 — bm25 relevance ranking
+### Changed
+- **FTS hits are now ordered by `bm25()` relevance** when `q` is set (lower = better). Previously FTS filtered correctly but fell back to `innovation_score DESC, id DESC`, so a body-text hit could outrank an exact title match. Query path: `bookmarks_fts JOIN bookmarks`, count and page the same way. Empty `q` keeps the prior ordering. LIKE fallback keeps its own order. `TestFTSRanksByBM25` locks the title-hit-first expectation.
+
 ## [v1.7.2] - 2026-12-19 — FTS5 full-text search
 ### Added
 - **SQLite FTS5 search over the bookmark corpus** (`bookmarks_fts`, unicode61 + remove_diacritics). `GET /api/bookmarks?q=` now matches url, title, long description, and tags via `MATCH` instead of LIKE, so body text is findable (Karakeep/Raindrop full-text parity). Query input is tokenized and every term quoted — FTS5 operators (`OR`, `NEAR`, `title:`) cannot inject. LIKE remains the fallback when the index is empty or the query sanitizes away. Indexed at first boot (`EnsureFTS`), incrementally on capture create/merge/metadata, and bulk-rebuilt after Netscape import and sync. `POST /api/search/reindex` rebuilds on demand. Tests: body/tag/miss search, injection safety, reindex round-trip.

@@ -85,3 +85,19 @@
 - `prompt-cycle.txt` hash mismatch (`96F3FA94…` vs expected `33c2adec…`) — awaiting byte-exact source.
 - Dependabot: 12 advisories (1 critical, 2 high).
 - Next cycle candidates: bm25 ranking when `q` is set, semantic search surface, implement-or-retire research worker controls.
+
+## [2026-12-19] Builder loop cycle 3 — v1.7.3 bm25 ranking
+
+**Tier 1 this cycle:** Search ranking (TODO open item after FTS5 landed).
+
+### Verified deltas
+
+- **FTS hits ordered by `bm25()` relevance** when `q` is set — exact title matches rank above diluted body hits. `TestFTSRanksByBM25` — **verified** (full suite green, 8.8s).
+- Query path is now `bookmarks_fts JOIN bookmarks` with the same count/page semantics; empty `q` and LIKE fallback keep their previous order.
+- Fixed a would-be bug before it shipped: a `strings.ReplaceAll` on `visibleClause` would have rewritten the `bookmark_workspaces` subquery to a correlated `bookmarks.workspace`. Removed — FTS columns (url/title/body/tags) do not collide with filter columns (workspace/archived/category/id).
+
+### Still blocked / open
+
+- `prompt-cycle.txt` hash mismatch (`96F3FA94…` vs expected `33c2adec…`) — awaiting byte-exact source.
+- Dependabot: 12 advisories (1 critical, 2 high).
+- E2E dual-agent QA (Edge CDP `:9222` + Muse.ai sweep) still not executed on the manager surface — next cycle should do the route/control crawl against a running server.

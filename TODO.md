@@ -16,7 +16,7 @@ Scope is **bobmarks** (bookmarks manager) per `CHARTER.md`. Atlas-only assets (`
 ## Next Up (manager scope)
 
 - [ ] **Semantic search** — surface the existing embeddings/nebula clusters as a search mode behind the same box (charter item 4); embeddings already live in `bookmarks.db`.
-- [ ] **Search ranking** — order FTS hits by `bm25()` relevance when `q` is set (currently filter-only, still ordered by innovation_score/id).
+- [x] **Search ranking** (v1.7.3) — FTS hits ordered by `bm25()` relevance when `q` is set.
 - [ ] **Smart lists / rule engine** (Karakeep parity) — auto-organize by tag/collection rules; charter item 3 tail.
 - [ ] **Implement or retire research worker controls** — `research/start|stop` are wired in the dual-HUDs but have no backing worker in this build (currently honest 501). Either port the enrichment worker (`backend/internal/worker`) into a real lifecycle or drop the controls from the manager face and leave the Borg HUDs as the only caller.
 - [ ] **Implement `categories/refresh`** — rebuild category counts from tags/collections, or retire the control the same way.

@@ -90,6 +90,45 @@ func TestFTSMatchQueryIsInjectionSafe(t *testing.T) {
 	}
 }
 
+func TestFTSRanksByBM25(t *testing.T) {
+	app := setupSlice2App(t)
+
+	// Three rows: the word "zebra" is the title of one, buried in the body
+	// of another, and absent from the third. bm25 must put the title hit
+	// first (lower score = better).
+	seeds := []struct{ url, title, body string }{
+		{"https://x.test/1", "Zebra", "nothing else here"},
+		{"https://x.test/2", "Other", "a long body that mentions zebra once among many other words to dilute the term frequency of the match so it ranks lower"},
+		{"https://x.test/3", "Unrelated", "no match at all"},
+	}
+	for i, s := range seeds {
+		res, err := database.DB.Exec(
+			"INSERT INTO bookmarks (url, short_description, long_description, research_level) VALUES (?, ?, ?, 'heuristic')",
+			s.url, s.title, s.body,
+		)
+		if err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+		id, _ := res.LastInsertId()
+		if err := database.IndexBookmark(database.DB, id, database.IsBorgSchema); err != nil {
+			t.Fatalf("index %d: %v", i, err)
+		}
+	}
+
+	code, out := doJSON(t, app, "GET", "/api/bookmarks?q=zebra&per_page=10", "")
+	if code != 200 {
+		t.Fatalf("code=%d out=%v", code, out)
+	}
+	list, _ := out["bookmarks"].([]interface{})
+	if len(list) != 2 {
+		t.Fatalf("want 2 hits, got %d (%v)", len(list), out)
+	}
+	first := list[0].(map[string]interface{})
+	if first["url"] != "https://x.test/1" {
+		t.Fatalf("bm25 ranking: title hit should be first, got %v", first["url"])
+	}
+}
+
 func TestReindexEndpoint(t *testing.T) {
 	app := setupSlice2App(t)
 	if _, err := database.DB.Exec(

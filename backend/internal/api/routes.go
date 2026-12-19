@@ -136,6 +136,24 @@ SELECT
 	COALESCE(cover, '') AS cover
 FROM bookmarks`
 
+// borgFTSProjection joins the FTS index so bm25() can rank hits. Column
+// names are qualified because bookmarks_fts also carries url/title/tags.
+const borgFTSProjection = `
+SELECT
+	bookmarks.id AS id,
+	COALESCE(bookmarks.url, '') AS url,
+	COALESCE(bookmarks.category, '') AS category,
+	COALESCE(bookmarks.short_description, '') AS short_description,
+	COALESCE(bookmarks.long_description, '') AS long_description,
+	COALESCE(bookmarks.tags, '') AS tags,
+	COALESCE(bookmarks.main_features, '') AS main_features,
+	COALESCE(CAST(bookmarks.created_at AS TEXT), '') AS imported_at,
+	COALESCE(bookmarks.research_level, 'heuristic') AS research_level,
+	COALESCE(bookmarks.innovation_score, 0) AS innovation_score,
+	COALESCE(bookmarks.cover, '') AS cover
+FROM bookmarks_fts
+JOIN bookmarks ON bookmarks.id = bookmarks_fts.rowid`
+
 func getAnalyticsSummary(c *fiber.Ctx) error {
 	var total, unique, clusters, duplicates, pending, running, done, failed int
 	_ = database.DB.Get(&total, "SELECT COUNT(*) FROM bookmarks")
@@ -479,9 +497,32 @@ func getBookmarks(c *fiber.Ctx) error {
 	var bookmarks []models.Bookmark
 	var total int
 
+	// FTS join + bm25() when the query matches the index; LIKE is the
+	// fallback when the index is missing or the query sanitizes away.
+	mq := ""
+	ftsSearch := false
+	if q != "" {
+		if candidate := database.MatchQuery(q); candidate != "" && database.FTSReady(database.DB) {
+			mq = candidate
+			ftsSearch = true
+		}
+	}
+
 	if database.IsBorgSchema {
 		where := " WHERE 1=1"
 		args := []interface{}{}
+		from := " FROM bookmarks"
+		orderBy := " ORDER BY innovation_score DESC, id DESC"
+		if ftsSearch {
+			// Re-anchored projection: bookmarks_fts JOIN bookmarks, ranked
+			// by bm25 (lower = better). Filter columns below (workspace,
+			// archived, category, id) exist only on bookmarks, so they stay
+			// unqualified and cannot collide with the FTS columns.
+			from = " FROM bookmarks_fts JOIN bookmarks ON bookmarks.id = bookmarks_fts.rowid"
+			where += " AND bookmarks_fts MATCH ?"
+			args = append(args, mq)
+			orderBy = " ORDER BY bm25(bookmarks_fts)"
+		}
 		{
 			clause, cargs := visibleClause(currentWorkspace(c))
 			where += clause
@@ -490,17 +531,10 @@ func getBookmarks(c *fiber.Ctx) error {
 		if c.Query("archived") != "1" {
 			where += " AND COALESCE(archived, 0) = 0"
 		}
-		if q != "" {
-			// FTS5 first (full-text over url/title/body/tags); LIKE is the
-			// fallback when the index is missing or the query sanitizes away.
-			if mq := database.MatchQuery(q); mq != "" && database.FTSReady(database.DB) {
-				where += " AND id IN (SELECT rowid FROM bookmarks_fts WHERE bookmarks_fts MATCH ?)"
-				args = append(args, mq)
-			} else {
-				like := "%" + q + "%"
-				where += " AND (url LIKE ? OR short_description LIKE ? OR long_description LIKE ? OR category LIKE ? OR tags LIKE ?)"
-				args = append(args, like, like, like, like, like)
-			}
+		if q != "" && !ftsSearch {
+			like := "%" + q + "%"
+			where += " AND (url LIKE ? OR short_description LIKE ? OR long_description LIKE ? OR category LIKE ? OR tags LIKE ?)"
+			args = append(args, like, like, like, like, like)
 		}
 		if cat := strings.TrimSpace(c.Query("category", "")); cat != "" {
 			// Category strings are comma-joined; the first segment is the
@@ -508,9 +542,13 @@ func getBookmarks(c *fiber.Ctx) error {
 			where += " AND (category = ? OR category LIKE ?)"
 			args = append(args, cat, cat+",%")
 		}
-		_ = database.DB.Get(&total, "SELECT COUNT(*) FROM bookmarks"+where, args...)
+		_ = database.DB.Get(&total, "SELECT COUNT(*)"+from+where, args...)
+		proj := borgBookmarkProjection
+		if ftsSearch {
+			proj = borgFTSProjection
+		}
 		queryArgs := append(append([]interface{}{}, args...), perPage, offset)
-		err := database.DB.Select(&bookmarks, borgBookmarkProjection+where+" ORDER BY innovation_score DESC, id DESC LIMIT ? OFFSET ?", queryArgs...)
+		err := database.DB.Select(&bookmarks, proj+where+orderBy+" LIMIT ? OFFSET ?", queryArgs...)
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -520,6 +558,10 @@ func getBookmarks(c *fiber.Ctx) error {
 	} else {
 		where := " WHERE 1=1"
 		args := []interface{}{}
+		if ftsSearch {
+			where += " AND bookmarks_fts MATCH ?"
+			args = append(args, mq)
+		}
 		{
 			clause, cargs := visibleClause(currentWorkspace(c))
 			where += clause
@@ -528,19 +570,25 @@ func getBookmarks(c *fiber.Ctx) error {
 		if c.Query("archived") != "1" {
 			where += " AND COALESCE(archived, 0) = 0"
 		}
-		if q != "" {
-			if mq := database.MatchQuery(q); mq != "" && database.FTSReady(database.DB) {
-				where += " AND id IN (SELECT rowid FROM bookmarks_fts WHERE bookmarks_fts MATCH ?)"
-				args = append(args, mq)
-			} else {
-				like := "%" + q + "%"
-				where += " AND (url LIKE ? OR page_title LIKE ? OR page_description LIKE ?)"
-				args = append(args, like, like, like)
-			}
+		if q != "" && !ftsSearch {
+			like := "%" + q + "%"
+			where += " AND (url LIKE ? OR page_title LIKE ? OR page_description LIKE ?)"
+			args = append(args, like, like, like)
 		}
-		_ = database.DB.Get(&total, "SELECT COUNT(*) FROM bookmarks"+where, args...)
+		from := " FROM bookmarks"
+		orderBy := " ORDER BY id DESC"
+		if ftsSearch {
+			from = " FROM bookmarks_fts JOIN bookmarks ON bookmarks.id = bookmarks_fts.rowid"
+			orderBy = " ORDER BY bm25(bookmarks_fts)"
+		}
+		_ = database.DB.Get(&total, "SELECT COUNT(*)"+from+where, args...)
 		queryArgs := append(append([]interface{}{}, args...), perPage, offset)
-		err := database.DB.Select(&bookmarks, "SELECT * FROM bookmarks"+where+" ORDER BY id DESC LIMIT ? OFFSET ?", queryArgs...)
+		sel := "SELECT *" + from + where
+		if ftsSearch {
+			// bookmarks.* drops the FTS columns and keeps the model shape.
+			sel = "SELECT bookmarks.*" + from + where
+		}
+		err := database.DB.Select(&bookmarks, sel+orderBy+" LIMIT ? OFFSET ?", queryArgs...)
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 		}
