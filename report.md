@@ -34,6 +34,10 @@
 
 - Cron job `05daec0c` registered: `*/30 * * * *` (recurring). Requested interval was **29m**; rounded to **30m** because `*/29` skews at the hour wrap (fires 0/29/58). Prompt body = the MASTER DIRECTIVE builder prompt.
 
+### Other findings this cycle
+
+- GitHub Dependabot reports **12 open vulnerabilities** on `main` (1 critical, 2 high, 7 moderate, 2 low): https://github.com/robertpelloni/bobmarks/security/dependabot — reported, not verified this pass. Two `npm_and_yarn` bump branches exist on origin; dep upgrades need a build/test pass before merge.
+
 ### Next
 
 - Next cycle runs the builder loop on `prompt-cycle.txt` from step 1 of the MASTER DIRECTIVE (Tier 1: queue drain / skills telemetry / Go worker port).
