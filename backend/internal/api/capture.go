@@ -165,6 +165,11 @@ func createCapture(c *fiber.Ctx) error {
 		bookmarkID, _ = res.LastInsertId()
 	}
 
+	// Keep full-text search in step with the just-created row.
+	if bookmarkID > 0 {
+		_ = database.IndexBookmark(database.DB, bookmarkID, database.IsBorgSchema)
+	}
+
 	_, _ = database.DB.Exec(
 		"INSERT OR REPLACE INTO capture_meta (bookmark_id, channel, captured_at, workspace) VALUES (?, ?, ?, ?)",
 		bookmarkID, channel, capturedAt.Format("2006-01-02 15:04:05"), ws,
@@ -286,6 +291,7 @@ func mergeRecapture(c *fiber.Ctx, id int, body capturePayload, channel string, c
 	status := "exists"
 	if len(merged) > 0 {
 		status = "merged"
+		_ = database.IndexBookmark(database.DB, int64(id), database.IsBorgSchema)
 	}
 	return c.JSON(fiber.Map{
 		"status":        status,
@@ -419,6 +425,9 @@ func refreshBookmarkMetadata(c *fiber.Ctx) error {
 		if err == nil {
 			updated = append(updated, "description")
 		}
+	}
+	if len(updated) > 0 {
+		_ = database.IndexBookmark(database.DB, int64(id), database.IsBorgSchema)
 	}
 	return c.JSON(fiber.Map{"status": "ok", "id": id, "updated": updated, "title": meta.Title, "description": meta.Description})
 }

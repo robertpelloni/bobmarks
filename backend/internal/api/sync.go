@@ -204,6 +204,8 @@ func syncBookmarks(c *fiber.Ctx) error {
 		if err := tx.Commit(); err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": "sync commit failed: " + err.Error()})
 		}
+		// Bulk write: rebuild FTS once so search sees the new/revived rows.
+		_ = database.RebuildFTS(database.DB, database.IsBorgSchema)
 	}
 
 	sample := missing

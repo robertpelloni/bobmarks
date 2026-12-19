@@ -190,4 +190,9 @@ func EnsureSchema() {
 	// schema predates it; ADD COLUMN is a no-op error once the column exists.
 	_, _ = DB.Exec("ALTER TABLE bookmarks ADD COLUMN is_duplicate INTEGER DEFAULT 0")
 	DB.MustExec(auxSchema)
+	// Full-text index (Karakeep/Raindrop search parity). First boot populates;
+	// later boots leave the existing index alone.
+	if err := EnsureFTS(DB, IsBorgSchema); err != nil {
+		log.Printf("FTS index not ready: %v", err)
+	}
 }

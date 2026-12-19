@@ -54,6 +54,7 @@ func RegisterRoutes(app *fiber.App) {
 	api.Post("/tags/rename", handleTagRewrite)
 	api.Post("/tags/merge", handleTagRewrite)
 	api.Get("/research/status", getResearchStatus)
+	api.Post("/search/reindex", reindexSearch)
 	api.Post("/categories/refresh", refreshCategories)
 	api.Post("/bookmarks/deduplicate", deduplicateBookmarks)
 	api.Post("/research/start", startWorker)
@@ -490,9 +491,16 @@ func getBookmarks(c *fiber.Ctx) error {
 			where += " AND COALESCE(archived, 0) = 0"
 		}
 		if q != "" {
-			like := "%" + q + "%"
-			where += " AND (url LIKE ? OR short_description LIKE ? OR long_description LIKE ? OR category LIKE ? OR tags LIKE ?)"
-			args = append(args, like, like, like, like, like)
+			// FTS5 first (full-text over url/title/body/tags); LIKE is the
+			// fallback when the index is missing or the query sanitizes away.
+			if mq := database.MatchQuery(q); mq != "" && database.FTSReady(database.DB) {
+				where += " AND id IN (SELECT rowid FROM bookmarks_fts WHERE bookmarks_fts MATCH ?)"
+				args = append(args, mq)
+			} else {
+				like := "%" + q + "%"
+				where += " AND (url LIKE ? OR short_description LIKE ? OR long_description LIKE ? OR category LIKE ? OR tags LIKE ?)"
+				args = append(args, like, like, like, like, like)
+			}
 		}
 		if cat := strings.TrimSpace(c.Query("category", "")); cat != "" {
 			// Category strings are comma-joined; the first segment is the
@@ -521,9 +529,14 @@ func getBookmarks(c *fiber.Ctx) error {
 			where += " AND COALESCE(archived, 0) = 0"
 		}
 		if q != "" {
-			like := "%" + q + "%"
-			where += " AND (url LIKE ? OR page_title LIKE ? OR page_description LIKE ?)"
-			args = append(args, like, like, like)
+			if mq := database.MatchQuery(q); mq != "" && database.FTSReady(database.DB) {
+				where += " AND id IN (SELECT rowid FROM bookmarks_fts WHERE bookmarks_fts MATCH ?)"
+				args = append(args, mq)
+			} else {
+				like := "%" + q + "%"
+				where += " AND (url LIKE ? OR page_title LIKE ? OR page_description LIKE ?)"
+				args = append(args, like, like, like)
+			}
 		}
 		_ = database.DB.Get(&total, "SELECT COUNT(*) FROM bookmarks"+where, args...)
 		queryArgs := append(append([]interface{}{}, args...), perPage, offset)
@@ -578,6 +591,16 @@ func notImplemented(c *fiber.Ctx, feature string) error {
 		"feature": feature,
 		"error":   feature + " is not implemented in this build",
 	})
+}
+
+// reindexSearch rebuilds the FTS5 index from scratch (bulk imports, repairs).
+func reindexSearch(c *fiber.Ctx) error {
+	if err := database.RebuildFTS(database.DB, database.IsBorgSchema); err != nil {
+		return c.Status(500).JSON(fiber.Map{"status": "error", "error": err.Error()})
+	}
+	var n int
+	_ = database.DB.Get(&n, "SELECT COUNT(*) FROM bookmarks_fts")
+	return c.JSON(fiber.Map{"status": "ok", "indexed": n})
 }
 
 func startWorker(c *fiber.Ctx) error { return notImplemented(c, "research start") }

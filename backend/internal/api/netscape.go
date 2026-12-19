@@ -342,6 +342,8 @@ func importNetscape(c *fiber.Ctx) error {
 	if err := tx.Commit(); err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
+	// Bulk import: rebuild the FTS index once rather than per-row.
+	_ = database.RebuildFTS(database.DB, database.IsBorgSchema)
 
 	return c.JSON(fiber.Map{
 		"status":     "ok",

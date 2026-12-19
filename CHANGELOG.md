@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.7.2] - 2026-12-19 — FTS5 full-text search
+### Added
+- **SQLite FTS5 search over the bookmark corpus** (`bookmarks_fts`, unicode61 + remove_diacritics). `GET /api/bookmarks?q=` now matches url, title, long description, and tags via `MATCH` instead of LIKE, so body text is findable (Karakeep/Raindrop full-text parity). Query input is tokenized and every term quoted — FTS5 operators (`OR`, `NEAR`, `title:`) cannot inject. LIKE remains the fallback when the index is empty or the query sanitizes away. Indexed at first boot (`EnsureFTS`), incrementally on capture create/merge/metadata, and bulk-rebuilt after Netscape import and sync. `POST /api/search/reindex` rebuilds on demand. Tests: body/tag/miss search, injection safety, reindex round-trip.
+
 ## [v1.7.1] - 2026-12-19 — real dedupe + honest stubs
 ### Added
 - **`POST /api/bookmarks/deduplicate` is real.** Normalized-URL dedupe (Go port of `deduplicator.normalize_url`: lowercase scheme/host, drop default ports and tracking params, sort remaining query pairs, strip fragment and trailing slash) marks later rows whose normalized URL already appeared; the earliest id always wins so curated metadata is never discarded. Re-runnable (unmarks rows that are no longer duplicates). New `is_duplicate` column via the standard `EnsureSchema` `ALTER TABLE` pattern. The manager button previously called a stub that returned `{"status":"ok"}` without touching the database.

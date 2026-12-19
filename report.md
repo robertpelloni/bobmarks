@@ -64,3 +64,24 @@
 - `prompt-cycle.txt` hash mismatch (`96F3FA94…` vs expected `33c2adec…`) — awaiting byte-exact source.
 - Dependabot: 12 advisories (1 critical, 2 high) — needs a dep-bump pass behind a green build.
 - Next cycle candidates: FTS5 search depth (TODO), semantic search surface, implement-or-retire research worker controls.
+
+## [2026-12-19] Builder loop cycle 2 — v1.7.2 FTS5 search
+
+**Tier 1 this cycle:** Search depth (charter item 4 / TODO top item) — Karakeep/Raindrop full-text parity.
+
+### Verified deltas
+
+- **FTS5 index live** (`bookmarks_fts`, unicode61 remove_diacritics). `GET /api/bookmarks?q=` now matches url/title/body/tags via `MATCH`; body text is findable (was LIKE over short fields only). LIKE fallback kept — **verified** (`TestFTSSearchFindsBodyAndTags`, `TestReindexEndpoint`).
+- **Injection-safe** — query tokens are individually quoted so FTS5 operators cannot inject. `TestFTSMatchQueryIsInjectionSafe` — **verified**.
+- **Index freshness** — first boot populate (`EnsureFTS`), incremental on capture create/merge/metadata, bulk rebuild after Netscape import and sync, `POST /api/search/reindex` for repairs — **verified** (tests + full suite green, 14s).
+- Builds: `go build -buildvcs=false` OK. Version **v1.7.2** (VERSION.md / package.json / index.html / CHANGELOG.md).
+
+### Operational
+
+- Killed orphaned `go test ./...` PID 50268 (started 2026-12-18, held the Go toolchain lock; project-specific orphan by PID per the hygiene rule). Toolchain was wedged until that.
+
+### Still blocked / open
+
+- `prompt-cycle.txt` hash mismatch (`96F3FA94…` vs expected `33c2adec…`) — awaiting byte-exact source.
+- Dependabot: 12 advisories (1 critical, 2 high).
+- Next cycle candidates: bm25 ranking when `q` is set, semantic search surface, implement-or-retire research worker controls.
