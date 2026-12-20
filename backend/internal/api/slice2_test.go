@@ -58,6 +58,30 @@ func doJSON(t *testing.T, app *fiber.App, method, path, body string) (int, map[s
 	return resp.StatusCode, out
 }
 
+// doJSONList is doJSON for endpoints that return a bare JSON array.
+func doJSONList(t *testing.T, app *fiber.App, method, path, body string) (int, []map[string]interface{}) {
+	t.Helper()
+	var rdr io.Reader
+	if body != "" {
+		rdr = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, path, rdr)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	out := []map[string]interface{}{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &out)
+	}
+	return resp.StatusCode, out
+}
+
 func seedBookmark(t *testing.T, url, category, shortDesc, tags string) int64 {
 	t.Helper()
 	res, err := database.DB.Exec(
@@ -276,6 +300,58 @@ func TestCollectionRenameAndMerge(t *testing.T) {
 	code, _ = doJSON(t, app, "POST", "/api/collections/rename", `{"from":"Other","to":"Bad,Name"}`)
 	if code != 400 {
 		t.Fatalf("comma in name should 400, got %d", code)
+	}
+}
+
+// The collections sidebar must list collections (the first comma segment of
+// the category string), not raw category strings. "Dev, Go" and "Dev, Python"
+// roll up into one "Dev" facet whose count matches ?category=Dev.
+func TestCollectionFacetRollsUpFirstSegment(t *testing.T) {
+	app := setupSlice2App(t)
+	seedBookmark(t, "https://example.com/1", "Dev, Go", "one", "")
+	seedBookmark(t, "https://example.com/2", "Dev, Python", "two", "")
+	seedBookmark(t, "https://example.com/3", "Dev", "three", "")
+	seedBookmark(t, "https://example.com/4", "Other", "four", "")
+	seedBookmark(t, "https://example.com/5", "", "five", "")
+
+	code, out := doJSONList(t, app, "GET", "/api/analytics/categories", "")
+	if code != 200 {
+		t.Fatalf("categories: code=%d", code)
+	}
+	got := map[string]int{}
+	for _, m := range out {
+		name, _ := m["name"].(string)
+		value, _ := m["value"].(float64)
+		if strings.Contains(name, ",") {
+			t.Fatalf("facet name %q must be a single collection segment", name)
+		}
+		got[name] = int(value)
+	}
+	if got["Dev"] != 3 {
+		t.Fatalf("Dev should hold 3 (Dev + Dev, Go + Dev, Python), got %v", got)
+	}
+	if got["Other"] != 1 {
+		t.Fatalf("Other should hold 1, got %v", got)
+	}
+	if got["Uncategorized"] != 1 {
+		t.Fatalf("Uncategorized should hold 1, got %v", got)
+	}
+
+	// The filter must return exactly the rows the facet counted.
+	code, outObj := doJSON(t, app, "GET", "/api/bookmarks?category=Dev", "")
+	if code != 200 {
+		t.Fatalf("filter Dev: code=%d", code)
+	}
+	if total, _ := outObj["total"].(float64); int(total) != 3 {
+		t.Fatalf("category=Dev should list 3 bookmarks, got total=%v", outObj["total"])
+	}
+
+	code, outObj = doJSON(t, app, "GET", "/api/bookmarks?category=Uncategorized", "")
+	if code != 200 {
+		t.Fatalf("filter Uncategorized: code=%d", code)
+	}
+	if total, _ := outObj["total"].(float64); int(total) != 1 {
+		t.Fatalf("category=Uncategorized should list 1 bookmark, got total=%v", outObj["total"])
 	}
 }
 

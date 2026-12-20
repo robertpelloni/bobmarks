@@ -160,7 +160,7 @@ func getAnalyticsSummary(c *fiber.Ctx) error {
 
 	if database.IsBorgSchema {
 		unique = total
-		_ = database.DB.Get(&clusters, "SELECT COUNT(DISTINCT category) FROM bookmarks WHERE category IS NOT NULL AND category != ''")
+		_ = database.DB.Get(&clusters, "SELECT COUNT(DISTINCT NULLIF("+firstSegmentSQL+", '')) FROM bookmarks WHERE category IS NOT NULL AND category != ''")
 		if clusters == 0 {
 			_ = database.DB.Get(&clusters, "SELECT COUNT(*) FROM clusters")
 		}
@@ -236,6 +236,14 @@ func getAnalyticsTimeline(c *fiber.Ctx) error {
 	return c.JSON(timeline)
 }
 
+// firstSegmentSQL is a bookmark's collection: the first segment of its
+// comma-joined category string (see netscape.go / rewriteCollection).
+const firstSegmentSQL = `TRIM(CASE WHEN INSTR(category, ',') > 0 THEN SUBSTR(category, 1, INSTR(category, ',') - 1) ELSE COALESCE(category, '') END)`
+
+// collectionNameSQL labels facet rows; a row with no category becomes
+// "Uncategorized", the name the sidebar sends back as ?category=Uncategorized.
+const collectionNameSQL = `COALESCE(NULLIF(` + firstSegmentSQL + `, ''), 'Uncategorized')`
+
 func getAnalyticsCategories(c *fiber.Ctx) error {
 	type CatCount struct {
 		Name  string `db:"name" json:"name"`
@@ -246,7 +254,7 @@ func getAnalyticsCategories(c *fiber.Ctx) error {
 	if database.IsBorgSchema {
 		wsClause, wsArgs := visibleClause(currentWorkspace(c))
 		query = `
-			SELECT COALESCE(NULLIF(TRIM(category), ''), 'Uncategorized') AS name, COUNT(*) AS value
+			SELECT ` + collectionNameSQL + ` AS name, COUNT(*) AS value
 			FROM bookmarks
 			WHERE COALESCE(archived, 0) = 0` + wsClause + `
 			GROUP BY name
@@ -537,10 +545,12 @@ func getBookmarks(c *fiber.Ctx) error {
 			args = append(args, like, like, like, like, like)
 		}
 		if cat := strings.TrimSpace(c.Query("category", "")); cat != "" {
-			// Category strings are comma-joined; the first segment is the
-			// collection (see the Netscape import mapping in netscape.go).
-			where += " AND (category = ? OR category LIKE ?)"
-			args = append(args, cat, cat+",%")
+			// Match on the collection label (first comma segment of the
+			// category string) so the filter returns exactly the rows the
+			// facet counted — including "Uncategorized", which is a label
+			// for empty categories rather than a stored value.
+			where += " AND " + collectionNameSQL + " = ?"
+			args = append(args, cat)
 		}
 		_ = database.DB.Get(&total, "SELECT COUNT(*)"+from+where, args...)
 		proj := borgBookmarkProjection

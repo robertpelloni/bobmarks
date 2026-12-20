@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.7.5] - 2026-12-19 — collections sidebar groups by collection
+### Fixed
+- **The Collections sidebar listed raw comma-joined category strings as collection names.** `/api/analytics/categories` grouped by the whole `category` column, so "Dev, Go" and "Dev, Python" appeared as two separate entries alongside "Dev" — three rows for one collection. The category filter and the collection rename/merge endpoints already treat the **first comma segment** as the collection (the Netscape import mapping); the facet query did not. It now groups by that first segment, so the sidebar shows one "Dev" row with the rolled-up count and every name is a legal rename target (no commas).
+- **`GET /api/bookmarks?category=` matches on the same collection label** the facet shows, instead of a raw `category = ? OR category LIKE '?,%'` string match. The two now always agree on which rows belong to a collection. In particular **`?category=Uncategorized` actually works**: that name is the facet's label for empty categories, not a stored value, so the old literal match returned zero rows while the sidebar claimed a count.
+- **The analytics summary "Clusters" count** uses the same first-segment rule, so it reports distinct collections rather than distinct category strings.
+- `index.html` title said v1.7.3 while the meta tag said v1.7.4 — both mirrors now carry the same version.
+
+### Verified (this pass)
+- `TestCollectionFacetRollsUpFirstSegment`: seeds "Dev, Go" / "Dev, Python" / "Dev" / "Other" / empty and asserts one "Dev" facet with count 3, no comma in any facet name, `?category=Dev` lists 3, `?category=Uncategorized` lists 1. Full suite green.
+
 ## [v1.7.4] - 2026-12-19 — FTS index integrity (partial-index repair)
 ### Fixed
 - **Partial FTS indexes are no longer treated as healthy.** E2E against the live 11,447-row corpus found `bookmarks_fts` holding only 3,428 rows: an aborted row-at-a-time rebuild left a shorter index, and `EnsureFTS` skipped any non-empty index. `FTSReady` (`n > 0`) then routed all `?q=` searches through FTS-only `MATCH`, silently hiding 8,019 bookmarks from search. `EnsureFTS` now rebuilds whenever `COUNT(bookmarks_fts) != COUNT(bookmarks)`.
