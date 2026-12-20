@@ -17,45 +17,83 @@ CREATE VIRTUAL TABLE IF NOT EXISTS bookmarks_fts USING fts5(
 	tokenize = 'unicode61 remove_diacritics 2'
 );`
 
-// EnsureFTS creates the FTS table and populates it if empty. Safe to call
-// repeatedly; a non-empty index is left alone (rebuild is explicit).
+// EnsureFTS creates the FTS table and populates it when missing or stale.
+// A prior partial rebuild (index row count != bookmarks row count) is
+// repaired here rather than treated as ready — otherwise search silently
+// loses every row the aborted rebuild never reached.
 func EnsureFTS(db *sqlx.DB, isBorg bool) error {
 	if _, err := db.Exec(ftsSchema); err != nil {
 		return err
 	}
-	var n int
-	if err := db.Get(&n, "SELECT COUNT(*) FROM bookmarks_fts"); err != nil {
+	var indexed, total int
+	if err := db.Get(&indexed, "SELECT COUNT(*) FROM bookmarks_fts"); err != nil {
 		return err
 	}
-	if n > 0 {
+	if err := db.Get(&total, "SELECT COUNT(*) FROM bookmarks"); err != nil {
+		return err
+	}
+	if indexed == total {
 		return nil
 	}
 	return RebuildFTS(db, isBorg)
 }
 
-// RebuildFTS re-indexes every bookmark. Used at first boot and after bulk
-// imports where per-row hooks would be noise.
+// RebuildFTS re-indexes every bookmark in one transaction via INSERT…SELECT.
+// Row-at-a-time rebuilds abort on the first error and leave a partial index
+// that FTSReady then mistakes for a healthy one; a set-based pass is atomic
+// and finishes in one table scan even at 100k+ rows.
 func RebuildFTS(db *sqlx.DB, isBorg bool) error {
-	if _, err := db.Exec("DELETE FROM bookmarks_fts"); err != nil {
+	tx, err := db.Beginx()
+	if err != nil {
 		return err
 	}
-	return indexAll(db, isBorg)
-}
-
-func indexAll(db *sqlx.DB, isBorg bool) error {
-	var rows []struct {
-		ID  int64  `db:"id"`
-		URL string `db:"url"`
-	}
-	if err := db.Select(&rows, "SELECT id, url FROM bookmarks"); err != nil {
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec("DELETE FROM bookmarks_fts"); err != nil {
 		return err
 	}
-	for _, r := range rows {
-		if err := IndexBookmark(db, r.ID, isBorg); err != nil {
+	if _, err := tx.Exec(rebuildSelectSQL(isBorg)); err != nil {
+		// Legacy schemas disagree on where the title lives; retry the
+		// alternate column layout before giving up.
+		if isBorg {
+			return err
+		}
+		alt := legacyRebuildSelectSQL(true)
+		if _, err2 := tx.Exec(alt); err2 != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
+}
+
+// rebuildSelectSQL maps the live schema onto the four FTS columns. Mirrors
+// bookmarkText so a full rebuild and an incremental IndexBookmark agree.
+func rebuildSelectSQL(isBorg bool) string {
+	if isBorg {
+		return `INSERT INTO bookmarks_fts(rowid, url, title, body, tags)
+			SELECT id,
+				COALESCE(url, ''),
+				COALESCE(short_description, ''),
+				COALESCE(long_description, ''),
+				COALESCE(tags, '')
+			FROM bookmarks`
+	}
+	return legacyRebuildSelectSQL(false)
+}
+
+// legacyRebuildSelectSQL covers the two legacy title layouts: page_title as
+// the display title (normal Netscape-era shape) or a bare title column.
+func legacyRebuildSelectSQL(useTitleColumn bool) string {
+	title := "COALESCE(page_title, '')"
+	if useTitleColumn {
+		title = "COALESCE(title, '')"
+	}
+	return `INSERT INTO bookmarks_fts(rowid, url, title, body, tags)
+		SELECT id,
+			COALESCE(url, ''),
+			` + title + `,
+			COALESCE(page_description, ''),
+			COALESCE(tags, '')
+		FROM bookmarks`
 }
 
 // bookmarkText pulls the indexable fields for one row. Tries the Borg column

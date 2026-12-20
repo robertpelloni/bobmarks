@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.7.4] - 2026-12-19 — FTS index integrity (partial-index repair)
+### Fixed
+- **Partial FTS indexes are no longer treated as healthy.** E2E against the live 11,447-row corpus found `bookmarks_fts` holding only 3,428 rows: an aborted row-at-a-time rebuild left a shorter index, and `EnsureFTS` skipped any non-empty index. `FTSReady` (`n > 0`) then routed all `?q=` searches through FTS-only `MATCH`, silently hiding 8,019 bookmarks from search. `EnsureFTS` now rebuilds whenever `COUNT(bookmarks_fts) != COUNT(bookmarks)`.
+- **`RebuildFTS` is a single transactional `INSERT…SELECT`** instead of per-row `IndexBookmark` calls. The old path issued 4+ statements per row and aborted on the first error (which is what produced the partial index). The set-based pass finishes the full 11,447-row corpus in ~9s and is all-or-nothing. Legacy schemas fall back to the alternate title-column layout if `page_title` is absent.
+- **SQLite DSN gains `busy_timeout=5000` and WAL** so concurrent request threads wait instead of failing with "database is locked" during a rebuild or import. Bare-path connect remains the fallback.
+
+### Verified (live, this pass)
+- Startup `EnsureFTS` repaired 3,428 → 11,447 index rows (read back from `bookmarks_fts`).
+- `POST /api/search/reindex` returned `{"status":"ok","indexed":11447}` in 9.1s (previously stalled / blocked the server).
+- Row id 4 (in the pre-repair missing set) is now first hit for `?q=PulseMCP`.
+- `GET /api/bookmarks?limit=2` 200 in 0.10s; `?q=self-hosted` 200 in 0.05s.
+- `TestEnsureFTSRepairsPartialIndex` locks the gap-repair behavior. Full suite green.
+
 ## [v1.7.3] - 2026-12-19 — bm25 relevance ranking
 ### Changed
 - **FTS hits are now ordered by `bm25()` relevance** when `q` is set (lower = better). Previously FTS filtered correctly but fell back to `innovation_score DESC, id DESC`, so a body-text hit could outrank an exact title match. Query path: `bookmarks_fts JOIN bookmarks`, count and page the same way. Empty `q` keeps the prior ordering. LIKE fallback keeps its own order. `TestFTSRanksByBM25` locks the title-hit-first expectation.

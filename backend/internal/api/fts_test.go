@@ -148,3 +148,42 @@ func TestReindexEndpoint(t *testing.T) {
 		t.Fatalf("post-reindex search code=%d out=%v", code, out)
 	}
 }
+
+// TestEnsureFTSRepairsPartialIndex guards the live failure mode: an aborted
+// row-at-a-time rebuild leaves a shorter FTS table, and FTSReady(n>0) then
+// hides every missing row from search. EnsureFTS must notice the gap.
+func TestEnsureFTSRepairsPartialIndex(t *testing.T) {
+	setupSlice2App(t)
+	for _, u := range []string{"https://a.test/", "https://b.test/", "https://c.test/"} {
+		if _, err := database.DB.Exec(
+			"INSERT INTO bookmarks (url, short_description, long_description, research_level) VALUES (?, ?, ?, 'heuristic')",
+			u, "seed "+u, "body "+u,
+		); err != nil {
+			t.Fatalf("seed %s: %v", u, err)
+		}
+	}
+	if err := database.RebuildFTS(database.DB, database.IsBorgSchema); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	var full int
+	if err := database.DB.Get(&full, "SELECT COUNT(*) FROM bookmarks_fts"); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if full != 3 {
+		t.Fatalf("full index=%d want 3", full)
+	}
+	// Simulate the aborted rebuild: index is non-empty but short.
+	if _, err := database.DB.Exec("DELETE FROM bookmarks_fts WHERE rowid = (SELECT id FROM bookmarks ORDER BY id DESC LIMIT 1)"); err != nil {
+		t.Fatalf("partial: %v", err)
+	}
+	if err := database.EnsureFTS(database.DB, database.IsBorgSchema); err != nil {
+		t.Fatalf("EnsureFTS: %v", err)
+	}
+	var repaired int
+	if err := database.DB.Get(&repaired, "SELECT COUNT(*) FROM bookmarks_fts"); err != nil {
+		t.Fatalf("count2: %v", err)
+	}
+	if repaired != 3 {
+		t.Fatalf("repaired index=%d want 3", repaired)
+	}
+}

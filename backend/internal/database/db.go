@@ -87,7 +87,14 @@ func InitDB() {
 	var err error
 	BookmarksDBPath = ResolveRootPath("bookmarks.db")
 	log.Printf("Connecting to main database at %s...", BookmarksDBPath)
-	DB, err = sqlx.Connect("sqlite", BookmarksDBPath)
+	// busy_timeout keeps concurrent request threads from erroring out with
+	// "database is locked" during a rebuild or import write.
+	dsn := "file:" + BookmarksDBPath + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	DB, err = sqlx.Connect("sqlite", dsn)
+	if err != nil {
+		// Some environments reject the DSN pragma form; fall back to the bare path.
+		DB, err = sqlx.Connect("sqlite", BookmarksDBPath)
+	}
 	if err != nil {
 		log.Fatalf("CRITICAL: Failed to connect to database %s: %v", BookmarksDBPath, err)
 	}
