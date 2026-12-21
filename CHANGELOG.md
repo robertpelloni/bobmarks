@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.7.7] - 2026-12-21 — dependency security pass (Vite RCE + Go compress)
+### Security
+- **Vite bumped 5.4.x → 6.4.6 to clear a critical RCE** (`GHSA-p4f5-76q4-ffq7`, network-exposed dev-server remote code execution, affecting `>=4.0.0 <6.4.6`) plus eight other Vite advisories (path traversal, NTLMv2 disclosure, command injection, `server.fs` bypasses). `@vitejs/plugin-react` bumped 4.3.0 → 4.7.0 to stay in the matching peer range. The three open `npm_and_yarn` Dependabot branches all proposed Vite **8** (incompatible with plugin-react 4.x peers, which stop at Vite 7); this leg takes the **6.4.6** fix line instead, which clears the same advisory set without a breaking toolchain jump. `npm audit` is now **0 vulnerabilities** (was 4: 1 critical, 2 moderate, 1 low).
+- **`klauspost/compress` bumped 1.18.7 → 1.20.2** (Go indirect), matching the open `dependabot/go_modules` branch.
+
+### Verified (this pass)
+- `npm audit` → 0 vulnerabilities (read back after `npm audit fix`).
+- Full Go suite green (`go test -buildvcs=false ./internal/...`, 87s).
+- `node build-render.js` green on Vite 6.4.6 (1m55s). New assets `index-Cb12Ywmz.js` / `index-mTxFBbUP.css`.
+- The critical Vite RCE and every `<=6.4.5` Vite advisory are outside the installed range.
+
 ## [v1.7.6] - 2026-12-20 — "more like this" semantic neighbors
 ### Added
 - **`GET /api/bookmarks/:id/similar` returns cosine neighbors over the stored embeddings.** The 10,811 stored 384-dim vectors are compared to the seed bookmark's vector (both sides L2-normalized at query time — the stored vectors are not unit-norm) and ranked by cosine similarity. This is the first half of charter item 4: it surfaces the existing embeddings as a search mode without needing a query embedder. **It never embeds query text**, so it cannot silently mix embedding spaces.

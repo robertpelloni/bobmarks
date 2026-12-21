@@ -15,10 +15,10 @@ Scope is **bobmarks** (bookmarks manager) per `CHARTER.md`. Atlas-only assets (`
 
 ## Next Up (manager scope)
 
-- [ ] **Semantic search** — surface the existing embeddings/nebula clusters as a search mode behind the same box (charter item 4); embeddings already live in `bookmarks.db`.
+- [x] **Semantic search (stored-vector "more like this")** (v1.7.6) — `GET /api/bookmarks/:id/similar` cosine over the existing embeddings; both HUDs wire the dead ArrowRight buttons. Query-text semantic (`query → embed → cosine`) remains blocked on a working embedder (GEMINI_API_KEY 401, no local model, producer unconfirmed). Nebula-cluster browse is also parked: live `clusters.tags` JSON is malformed (double-quoted / nested fragments), so tag-based membership would ship wrong results.
 - [x] **Search ranking** (v1.7.3) — FTS hits ordered by `bm25()` relevance when `q` is set.
+- [x] **Dependency security pass** (v1.7.7) — Vite 5→6.4.6 clears the critical dev-server RCE + 8 other advisories; `klauspost/compress` 1.20.2. `npm audit` = 0. The three `npm_and_yarn` Dependabot branches (all Vite 8) are superseded by this in-range fix; close them once merged upstream. Remaining open: `dependabot/go_modules` (compress — already applied here).
 - [ ] **Smart lists / rule engine** (Karakeep parity) — auto-organize by tag/collection rules; charter item 3 tail.
 - [ ] **Implement or retire research worker controls** — `research/start|stop` are wired in the dual-HUDs but have no backing worker in this build (currently honest 501). Either port the enrichment worker (`backend/internal/worker`) into a real lifecycle or drop the controls from the manager face and leave the Borg HUDs as the only caller.
-- [ ] **Implement `categories/refresh`** — rebuild category counts from tags/collections, or retire the control the same way.
-- [ ] **Dependabot**: 12 open advisories on `main` (1 critical, 2 high) — merge the two `npm_and_yarn` bump branches behind a green build.
+- [ ] **Implement `categories/refresh`** — rebuild category counts from tags/collections, or retire the control the same way. Note: category counts are already computed live by `/api/analytics/categories`; a real refresh target would be `clusters.bookmark_count` (currently stale vs tag matches).
 - [ ] **prompt-cycle.txt hash** — reconstructed file does not match the owner-stated v3 digest (`33c2adec…`); awaiting byte-exact source (see `report.md`).
