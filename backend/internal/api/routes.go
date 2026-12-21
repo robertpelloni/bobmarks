@@ -33,6 +33,7 @@ func RegisterRoutes(app *fiber.App) {
 	api.Get("/system/logs", getSystemLogs)
 	api.Get("/battle-cards", getBattleCards)
 	api.Get("/bookmarks", getBookmarks)
+	api.Get("/bookmarks/:id/similar", getSimilarBookmarks)
 	api.Post("/bookmarks", importBookmarks)
 	api.Post("/import", importBookmarks)
 	api.Post("/import/netscape", importNetscape)

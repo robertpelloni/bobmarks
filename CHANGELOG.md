@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.7.6] - 2026-12-20 — "more like this" semantic neighbors
+### Added
+- **`GET /api/bookmarks/:id/similar` returns cosine neighbors over the stored embeddings.** The 10,811 stored 384-dim vectors are compared to the seed bookmark's vector (both sides L2-normalized at query time — the stored vectors are not unit-norm) and ranked by cosine similarity. This is the first half of charter item 4: it surfaces the existing embeddings as a search mode without needing a query embedder. **It never embeds query text**, so it cannot silently mix embedding spaces.
+- **Both HUDs wire their dead ArrowRight buttons** to the endpoint ("More like this" on every bookmark card). Previously the buttons were visible but did nothing.
+
+### Honest limit (not a gap in this slice)
+- Query-text semantic search (`query → embed → cosine`) is still blocked: the embedding producer is unconfirmed, `GEMINI_API_KEY` is rejected (401), and no local embedder is installed. A mismatched-model query embed would make the mode meaningless, so it is not shipped.
+
+### Verified (this pass)
+- `TestSimilarRanksByCosine`, `TestSimilarWithoutEmbeddingIsHonest`, `TestSimilarRespectsLimit`, `TestSimilarDecodeRoundtrip`. Full suite green.
+
 ## [v1.7.5] - 2026-12-19 — collections sidebar groups by collection
 ### Fixed
 - **The Collections sidebar listed raw comma-joined category strings as collection names.** `/api/analytics/categories` grouped by the whole `category` column, so "Dev, Go" and "Dev, Python" appeared as two separate entries alongside "Dev" — three rows for one collection. The category filter and the collection rename/merge endpoints already treat the **first comma segment** as the collection (the Netscape import mapping); the facet query did not. It now groups by that first segment, so the sidebar shows one "Dev" row with the rolled-up count and every name is a legal rename target (no commas).

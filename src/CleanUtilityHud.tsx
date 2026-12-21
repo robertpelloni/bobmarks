@@ -191,6 +191,7 @@ export function CleanUtilityHud({ onSwitchMode }: { onSwitchMode?: () => void })
   const [view, setView] = useState<'intel' | 'ingest' | 'catalog' | 'terminal' | 'activity' | 'control' | 'analytics'>('intel');
   const [searchTerm, setSearchTerm] = useState('');
   const [ingestText, setIngestText] = useState('');
+  const [similarSeed, setSimilarSeed] = useState<{ id: number; title: string } | null>(null);
   const queryClient = useQueryClient();
 
   const { data: stats } = useQuery<Stats>({
@@ -238,6 +239,12 @@ export function CleanUtilityHud({ onSwitchMode }: { onSwitchMode?: () => void })
   const { data: bookmarksData } = useQuery<{ bookmarks: Bookmark[], total: number }>({
     queryKey: ['bookmarks', searchTerm, view],
     queryFn: () => axios.get('/api/bookmarks', { params: { q: searchTerm, limit: view === 'intel' ? 100 : 200 } }).then(res => res.data),
+  });
+
+  const { data: similarData, isFetching: similarLoading } = useQuery<{ bookmarks: Bookmark[]; scores: number[] }>({
+    queryKey: ['similar', similarSeed?.id],
+    enabled: !!similarSeed,
+    queryFn: () => axios.get(`/api/bookmarks/${similarSeed!.id}/similar`, { params: { limit: 12 } }).then(res => res.data),
   });
 
   const { data: graphData } = useQuery<{ nodes: any[], links: any[] }>({
@@ -511,10 +518,20 @@ export function CleanUtilityHud({ onSwitchMode }: { onSwitchMode?: () => void })
                initial={{ opacity: 0 }}
                animate={{ opacity: 1 }}
                exit={{ opacity: 0 }}
-               className="flex-1 flex flex-col gap-8 overflow-y-auto max-h-[80vh] pr-4 custom-scrollbar"
+               className="flex-1 flex flex-col gap-6 overflow-y-auto max-h-[80vh] pr-4 custom-scrollbar"
              >
+                {similarSeed && (
+                  <div className="flex items-center justify-between px-1 py-2 border border-blue-200 bg-blue-50 rounded-lg">
+                    <div className="text-xs text-blue-800">
+                      {similarLoading ? 'Finding similar…' : (
+                        <>Similar to <b>{similarSeed.title}</b> ({(similarData?.bookmarks || []).length} neighbors, cosine over stored embeddings)</>
+                      )}
+                    </div>
+                    <button className="btn text-xs" onClick={() => setSimilarSeed(null)}>Clear</button>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 pb-20">
-                  {(bookmarksData?.bookmarks || []).map((bm: Bookmark) => (
+                  {(similarSeed ? (similarData?.bookmarks || []) : (bookmarksData?.bookmarks || [])).map((bm: Bookmark) => (
                     <StandardCard key={bm.id} title={bm.is_duplicate ? "Duplicate" : "Item"} icon={bm.is_duplicate ? Shield : Box} className="h-fit hover:border-blue-300 transition-colors group">
                       <div className="space-y-3">
                         <h4 className="text-xs font-bold text-slate-900 leading-snug group-hover:text-blue-600 transition-colors line-clamp-2">{bm.page_title || bm.url}</h4>
@@ -529,7 +546,11 @@ export function CleanUtilityHud({ onSwitchMode }: { onSwitchMode?: () => void })
                              <a href={bm.url} target="_blank" rel="noreferrer" className="text-slate-400 hover:text-blue-600 transition-all">
                                 <Globe size={14} />
                              </a>
-                             <button className="text-slate-400 hover:text-slate-900 transition-all">
+                             <button
+                               className="text-slate-400 hover:text-slate-900 transition-all"
+                               title="Show similar bookmarks"
+                               onClick={() => setSimilarSeed({ id: bm.id, title: bm.page_title || bm.url })}
+                             >
                                 <ArrowRight size={14} />
                              </button>
                           </div>
