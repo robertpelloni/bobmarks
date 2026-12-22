@@ -186,6 +186,13 @@ func EnsureSchema() {
 		bookmark_id INTEGER NOT NULL,
 		workspace TEXT NOT NULL,
 		PRIMARY KEY (bookmark_id, workspace)
+	);
+	CREATE TABLE IF NOT EXISTS smart_lists (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL UNIQUE,
+		query TEXT NOT NULL DEFAULT '',
+		category TEXT NOT NULL DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);`
 	// Slice 3c: sync archive flag on existing databases (no-op error when
 	// the column already exists).

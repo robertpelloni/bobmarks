@@ -103,6 +103,9 @@ function Manager() {
   const [tagNew, setTagNew] = useState("");
   const [tagMerge, setTagMerge] = useState("");
   const [manageMsg, setManageMsg] = useState("");
+  const [smartLists, setSmartLists] = useState<{ id: number; name: string; query: string; category: string }[]>([]);
+  const [smartListName, setSmartListName] = useState("");
+  const [smartListMsg, setSmartListMsg] = useState("");
   const [lc, setLc] = useState<any>(null);
   const [deadMode, setDeadMode] = useState(false);
   const [deadRows, setDeadRows] = useState<any[]>([]);
@@ -212,12 +215,64 @@ function Manager() {
     setTags(await get<NameCount[]>("/api/analytics/tags"));
   }
 
-  async function loadBookmarks() {
-    const params = new URLSearchParams({ page: String(page), per_page: "25" });
-    if (q.trim()) params.set("q", q.trim());
-    if (category) params.set("category", category);
+  async function loadBookmarks(overrides?: { q?: string; category?: string; page?: number }) {
+    const qq = overrides?.q ?? q;
+    const cat = overrides?.category ?? category;
+    const pg = overrides?.page ?? page;
+    const params = new URLSearchParams({ page: String(pg), per_page: "25" });
+    if (qq.trim()) params.set("q", qq.trim());
+    if (cat) params.set("category", cat);
     setData(await get(`/api/bookmarks?${params.toString()}`));
   }
+
+  async function loadSmartLists() {
+    try {
+      setSmartLists(await get<{ id: number; name: string; query: string; category: string }[]>("/api/smart-lists"));
+    } catch {
+      setSmartLists([]);
+    }
+  }
+
+  async function saveSmartList() {
+    const name = smartListName.trim();
+    if (!name) { setSmartListMsg("Name the list first."); return; }
+    setSmartListMsg("");
+    try {
+      const r = await fetch("/api/smart-lists", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, query: q, category }),
+      });
+      const out = await r.json();
+      if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
+      setSmartListName("");
+      setSmartListMsg(`Saved “${name}”.`);
+      await loadSmartLists();
+    } catch (e: any) {
+      setSmartListMsg(`Save failed: ${e.message || e}`);
+    }
+  }
+
+  function applySmartList(sl: { query: string; category: string }) {
+    setQ(sl.query);
+    setCategory(sl.category);
+    setPage(1);
+    // Pass overrides — setState is async and loadBookmarks closes over state.
+    loadBookmarks({ q: sl.query, category: sl.category, page: 1 });
+  }
+
+  async function deleteSmartList(id: number) {
+    setSmartListMsg("");
+    try {
+      const r = await fetch(`/api/smart-lists/${id}`, { method: "DELETE" });
+      const out = await r.json();
+      if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
+      await loadSmartLists();
+    } catch (e: any) {
+      setSmartListMsg(`Delete failed: ${e.message || e}`);
+    }
+  }
+
+  useEffect(() => { loadSmartLists(); }, []);
 
   useEffect(() => { loadFacets(); }, []);
   useEffect(() => { loadBookmarks(); }, [page, category]);
@@ -342,6 +397,25 @@ function Manager() {
               Collection: {category} ✕
             </button>
           )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 mb-3 text-sm">
+          <span className="text-slate-400">Smart lists</span>
+          {smartLists.length === 0 && <span className="text-slate-600">none yet — search above, then save</span>}
+          {smartLists.map((sl) => (
+            <span key={sl.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-200"
+              title={`query: ${sl.query || "(any)"} · collection: ${sl.category || "(all)"}`}>
+              <button onClick={() => applySmartList(sl)} className="hover:text-cyan-300">{sl.name}</button>
+              <button onClick={() => deleteSmartList(sl.id)} className="text-slate-500 hover:text-red-400" title={`Delete smart list “${sl.name}”`}>✕</button>
+            </span>
+          ))}
+          <input value={smartListName} onChange={(e) => setSmartListName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") saveSmartList(); }}
+            placeholder="Name this search…"
+            className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-100 placeholder:text-slate-500 w-40" />
+          <button onClick={saveSmartList} title="Save the current search text and collection as a named list"
+            className="px-3 py-1 rounded bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700">Save search</button>
+          {smartListMsg && <span className="text-slate-400">{smartListMsg}</span>}
         </div>
 
         <div className="flex gap-2 mb-3">

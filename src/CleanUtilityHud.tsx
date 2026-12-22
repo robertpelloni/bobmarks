@@ -190,6 +190,9 @@ const ForceGraph = ({ nodes = [], links = [] }: { nodes: any[], links: any[] }) 
 export function CleanUtilityHud({ onSwitchMode }: { onSwitchMode?: () => void }) {
   const [view, setView] = useState<'intel' | 'ingest' | 'catalog' | 'terminal' | 'activity' | 'control' | 'analytics'>('intel');
   const [searchTerm, setSearchTerm] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [savingList, setSavingList] = useState(false);
+  const [smartListName, setSmartListName] = useState('');
   const [ingestText, setIngestText] = useState('');
   const [similarSeed, setSimilarSeed] = useState<{ id: number; title: string } | null>(null);
   const queryClient = useQueryClient();
@@ -237,9 +240,36 @@ export function CleanUtilityHud({ onSwitchMode }: { onSwitchMode?: () => void })
   });
 
   const { data: bookmarksData } = useQuery<{ bookmarks: Bookmark[], total: number }>({
-    queryKey: ['bookmarks', searchTerm, view],
-    queryFn: () => axios.get('/api/bookmarks', { params: { q: searchTerm, limit: view === 'intel' ? 100 : 200 } }).then(res => res.data),
+    queryKey: ['bookmarks', searchTerm, categoryFilter, view],
+    queryFn: () => axios.get('/api/bookmarks', { params: { q: searchTerm, category: categoryFilter || undefined, limit: view === 'intel' ? 100 : 200 } }).then(res => res.data),
   });
+
+  const { data: smartLists, refetch: refetchSmartLists } = useQuery<{ id: number; name: string; query: string; category: string }[]>({
+    queryKey: ['smart-lists'],
+    queryFn: () => axios.get('/api/smart-lists').then(res => res.data),
+  });
+
+  async function saveSmartList() {
+    const name = smartListName.trim();
+    if (!name) return;
+    try {
+      await axios.post('/api/smart-lists', { name, query: searchTerm, category: categoryFilter });
+      setSmartListName('');
+      setSavingList(false);
+      refetchSmartLists();
+    } catch (e: any) {
+      alert(e.response?.data?.error || 'Could not save smart list');
+    }
+  }
+
+  async function deleteSmartList(id: number) {
+    try {
+      await axios.delete(`/api/smart-lists/${id}`);
+      refetchSmartLists();
+    } catch (e: any) {
+      alert(e.response?.data?.error || 'Could not delete smart list');
+    }
+  }
 
   const { data: similarData, isFetching: similarLoading } = useQuery<{ bookmarks: Bookmark[]; scores: number[] }>({
     queryKey: ['similar', similarSeed?.id],
@@ -530,6 +560,57 @@ export function CleanUtilityHud({ onSwitchMode }: { onSwitchMode?: () => void })
                     <button className="btn text-xs" onClick={() => setSimilarSeed(null)}>Clear</button>
                   </div>
                 )}
+                <div className="flex flex-wrap items-center gap-2 px-1">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Smart lists</span>
+                  {(smartLists || []).map(sl => (
+                    <span key={sl.id} className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700">
+                      <button
+                        title={`Apply smart list "${sl.name}"`}
+                        onClick={() => { setSearchTerm(sl.query || ''); setCategoryFilter(sl.category || ''); setSimilarSeed(null); }}
+                        className="hover:text-blue-600 transition-colors"
+                      >
+                        {sl.name}
+                      </button>
+                      <button
+                        title={`Delete smart list "${sl.name}"`}
+                        onClick={() => deleteSmartList(sl.id)}
+                        className="text-slate-300 hover:text-rose-600 transition-colors"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {savingList ? (
+                    <span className="inline-flex items-center gap-1">
+                      <input
+                        autoFocus
+                        value={smartListName}
+                        onChange={(e) => setSmartListName(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') saveSmartList(); if (e.key === 'Escape') setSavingList(false); }}
+                        placeholder="List name"
+                        className="w-32 px-2 py-1 text-[11px] border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      />
+                      <button className="btn text-xs" onClick={saveSmartList}>Save</button>
+                      <button className="btn text-xs" onClick={() => { setSavingList(false); setSmartListName(''); }}>Cancel</button>
+                    </span>
+                  ) : (
+                    <button
+                      title="Save the current search and category filter as a smart list"
+                      className="px-2 py-1 rounded-md border border-dashed border-slate-300 text-[11px] font-medium text-slate-500 hover:text-blue-600 hover:border-blue-300 transition-colors"
+                      onClick={() => { setSavingList(true); setSmartListName(searchTerm || categoryFilter || 'My list'); }}
+                    >
+                      + Save current
+                    </button>
+                  )}
+                  {(searchTerm || categoryFilter) && (
+                    <button
+                      className="text-[11px] text-slate-400 hover:text-slate-700 transition-colors"
+                      onClick={() => { setSearchTerm(''); setCategoryFilter(''); }}
+                    >
+                      Clear filters
+                    </button>
+                  )}
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 pb-20">
                   {(similarSeed ? (similarData?.bookmarks || []) : (bookmarksData?.bookmarks || [])).map((bm: Bookmark) => (
                     <StandardCard key={bm.id} title={bm.is_duplicate ? "Duplicate" : "Item"} icon={bm.is_duplicate ? Shield : Box} className="h-fit hover:border-blue-300 transition-colors group">

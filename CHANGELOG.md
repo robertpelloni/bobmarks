@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.7.8] - 2026-12-22 — smart lists (saved searches)
+### Added
+- **`GET/POST/DELETE /api/smart-lists`** — named saved `(query, category)` filters. A smart list stays live: clicking it re-runs the stored filter against current bookmarks rather than freezing a snapshot of ids (Karakeep smart-list parity at the saved-search level; the auto-organize rule engine is a later rung). Duplicate names are a `409`, missing name a `400`, delete-unknown a `404` — no silent success. Empty query is valid (category-only list).
+- **Standard manager UI (`src/main.tsx`, the shipped entry)** — Smart lists chip row under the search box: click a chip to apply the stored query + collection, × deletes, "Save search" captures the current search text and collection into a named list. `loadBookmarks` takes explicit overrides so applying a list filters correctly despite React's async setState.
+
+### Known condition (pre-existing, now explicit)
+- **`src/App.tsx` dual-HUDs (`CleanUtilityHud` / `CyberKineticHud`) are source-only since v1.3.0** — `index.html` loads `src/main.tsx`, which does not import `App.tsx`, and the HUD deps (axios, react-query, lucide) are not in `package.json`. Smart-list UI was also written into both HUDs this cycle, but that code is **not in the built SPA** until the entry-point reconciliation is funded. The live surface is `main.tsx`.
+
+### Verified (this pass)
+- `TestSmartListCRUD` (create/list/duplicate-409/missing-name-400/delete/delete-again-404) and `TestSmartListEmptyQueryAllowed`. Full suite green.
+- Live API roundtrip against the running binary: `201` create → `200` list → `409` duplicate name → `400` missing name → `404` delete-missing → `200` delete → `404` re-delete. QA row removed.
+- SPA read-back `1.7.8` (meta + title + assets `index-wdHClzJ0.js` / `index-DmoLwmPl.css`). Fiber handlers 72 → 76 (the three `/smart-lists` routes registered).
+
 ## [v1.7.7] - 2026-12-21 — dependency security pass (Vite RCE + Go compress)
 ### Security
 - **Vite bumped 5.4.x → 6.4.6 to clear a critical RCE** (`GHSA-p4f5-76q4-ffq7`, network-exposed dev-server remote code execution, affecting `>=4.0.0 <6.4.6`) plus eight other Vite advisories (path traversal, NTLMv2 disclosure, command injection, `server.fs` bypasses). `@vitejs/plugin-react` bumped 4.3.0 → 4.7.0 to stay in the matching peer range. The three open `npm_and_yarn` Dependabot branches all proposed Vite **8** (incompatible with plugin-react 4.x peers, which stop at Vite 7); this leg takes the **6.4.6** fix line instead, which clears the same advisory set without a breaking toolchain jump. `npm audit` is now **0 vulnerabilities** (was 4: 1 critical, 2 moderate, 1 low).

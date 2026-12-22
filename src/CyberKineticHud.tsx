@@ -251,6 +251,9 @@ const ForceGraph = ({ nodes = [], links = [] }: { nodes: any[], links: any[] }) 
 export function CyberKineticHud({ onSwitchMode }: { onSwitchMode?: () => void }) {
   const [view, setView] = useState<'intel' | 'ingest' | 'catalog' | 'terminal' | 'activity' | 'control' | 'analytics'>('intel');
   const [searchTerm, setSearchTerm] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [savingList, setSavingList] = useState(false);
+  const [smartListName, setSmartListName] = useState('');
   const [ingestText, setIngestText] = useState('');
   const [similarSeed, setSimilarSeed] = useState<{ id: number; title: string } | null>(null);
   const queryClient = useQueryClient();
@@ -298,9 +301,36 @@ export function CyberKineticHud({ onSwitchMode }: { onSwitchMode?: () => void })
   });
 
   const { data: bookmarksData } = useQuery<{ bookmarks: Bookmark[], total: number }>({
-    queryKey: ['bookmarks', searchTerm, view],
-    queryFn: () => axios.get('/api/bookmarks', { params: { q: searchTerm, limit: view === 'intel' ? 100 : 200 } }).then(res => res.data),
+    queryKey: ['bookmarks', searchTerm, categoryFilter, view],
+    queryFn: () => axios.get('/api/bookmarks', { params: { q: searchTerm, category: categoryFilter || undefined, limit: view === 'intel' ? 100 : 200 } }).then(res => res.data),
   });
+
+  const { data: smartLists, refetch: refetchSmartLists } = useQuery<{ id: number; name: string; query: string; category: string }[]>({
+    queryKey: ['smart-lists'],
+    queryFn: () => axios.get('/api/smart-lists').then(res => res.data),
+  });
+
+  async function saveSmartList() {
+    const name = smartListName.trim();
+    if (!name) return;
+    try {
+      await axios.post('/api/smart-lists', { name, query: searchTerm, category: categoryFilter });
+      setSmartListName('');
+      setSavingList(false);
+      refetchSmartLists();
+    } catch (e: any) {
+      alert(e.response?.data?.error || 'Could not save smart list');
+    }
+  }
+
+  async function deleteSmartList(id: number) {
+    try {
+      await axios.delete(`/api/smart-lists/${id}`);
+      refetchSmartLists();
+    } catch (e: any) {
+      alert(e.response?.data?.error || 'Could not delete smart list');
+    }
+  }
 
   const { data: similarData, isFetching: similarLoading } = useQuery<{ bookmarks: Bookmark[]; scores: number[] }>({
     queryKey: ['similar', similarSeed?.id],
@@ -632,6 +662,57 @@ export function CyberKineticHud({ onSwitchMode }: { onSwitchMode?: () => void })
                     <button className="text-[10px] font-bold text-cyan-400 hover:text-white uppercase tracking-wider" onClick={() => setSimilarSeed(null)}>Clear</button>
                   </div>
                 )}
+                <div className="flex flex-wrap items-center gap-2 px-1">
+                  <span className="text-[9px] font-black text-slate-500 uppercase tracking-[0.2em]">SMART_LISTS</span>
+                  {(smartLists || []).map(sl => (
+                    <span key={sl.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-white/10 bg-white/[0.03] text-[10px] font-bold text-slate-300">
+                      <button
+                        title={`Apply smart list "${sl.name}"`}
+                        onClick={() => { setSearchTerm(sl.query || ''); setCategoryFilter(sl.category || ''); setSimilarSeed(null); }}
+                        className="hover:text-cyan-300 transition-colors uppercase tracking-wider"
+                      >
+                        {sl.name}
+                      </button>
+                      <button
+                        title={`Delete smart list "${sl.name}"`}
+                        onClick={() => deleteSmartList(sl.id)}
+                        className="text-slate-600 hover:text-rose-400 transition-colors"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {savingList ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <input
+                        autoFocus
+                        value={smartListName}
+                        onChange={(e) => setSmartListName(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') saveSmartList(); if (e.key === 'Escape') setSavingList(false); }}
+                        placeholder="LIST_NAME"
+                        className="w-32 px-2 py-1 text-[10px] font-bold uppercase tracking-wider bg-white/[0.03] border border-white/10 rounded-md text-white focus:outline-none focus:border-cyan-500/40"
+                      />
+                      <button className="text-[10px] font-bold text-cyan-400 hover:text-white uppercase tracking-wider" onClick={saveSmartList}>Save</button>
+                      <button className="text-[10px] font-bold text-slate-500 hover:text-white uppercase tracking-wider" onClick={() => { setSavingList(false); setSmartListName(''); }}>Cancel</button>
+                    </span>
+                  ) : (
+                    <button
+                      title="Save the current search and category filter as a smart list"
+                      className="px-2.5 py-1 rounded-md border border-dashed border-white/10 text-[10px] font-bold text-slate-500 hover:text-cyan-300 hover:border-cyan-500/30 transition-colors uppercase tracking-wider"
+                      onClick={() => { setSavingList(true); setSmartListName(searchTerm || categoryFilter || 'MY_LIST'); }}
+                    >
+                      + SAVE_CURRENT
+                    </button>
+                  )}
+                  {(searchTerm || categoryFilter) && (
+                    <button
+                      className="text-[10px] font-bold text-slate-600 hover:text-white transition-colors uppercase tracking-wider"
+                      onClick={() => { setSearchTerm(''); setCategoryFilter(''); }}
+                    >
+                      CLEAR_FILTERS
+                    </button>
+                  )}
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8 pb-24">
                   {(similarSeed ? (similarData?.bookmarks || []) : (bookmarksData?.bookmarks || [])).map((bm: Bookmark) => (
                     <NeonCard key={bm.id} title={bm.is_duplicate ? "DUPLICATE_SIG" : "KNOWLEDGE_NODE"} icon={bm.is_duplicate ? Shield : Box} className="h-fit group" color={bm.is_duplicate ? "red" : "blue"}>
