@@ -106,6 +106,9 @@ function Manager() {
   const [smartLists, setSmartLists] = useState<{ id: number; name: string; query: string; category: string }[]>([]);
   const [smartListName, setSmartListName] = useState("");
   const [smartListMsg, setSmartListMsg] = useState("");
+  const [similarSeed, setSimilarSeed] = useState<BM | null>(null);
+  const [similarRows, setSimilarRows] = useState<{ bookmarks: BM[]; scores: number[] }>({ bookmarks: [], scores: [] });
+  const [similarMsg, setSimilarMsg] = useState("");
   const [lc, setLc] = useState<any>(null);
   const [deadMode, setDeadMode] = useState(false);
   const [deadRows, setDeadRows] = useState<any[]>([]);
@@ -273,6 +276,31 @@ function Manager() {
   }
 
   useEffect(() => { loadSmartLists(); }, []);
+
+  async function showSimilar(b: BM) {
+    setSimilarMsg("");
+    setSimilarSeed(b);
+    setSimilarRows({ bookmarks: [], scores: [] });
+    try {
+      const r = await fetch(`/api/bookmarks/${b.id}/similar`);
+      const out = await r.json();
+      if (!r.ok) {
+        setSimilarMsg(out.code === "no_embedding"
+          ? "This bookmark has no embedding yet — similar search needs one."
+          : (out.error || `HTTP ${r.status}`));
+        return;
+      }
+      setSimilarRows({ bookmarks: out.bookmarks || [], scores: out.scores || [] });
+    } catch (e: any) {
+      setSimilarMsg(`Similar failed: ${e.message || e}`);
+    }
+  }
+
+  function clearSimilar() {
+    setSimilarSeed(null);
+    setSimilarRows({ bookmarks: [], scores: [] });
+    setSimilarMsg("");
+  }
 
   useEffect(() => { loadFacets(); }, []);
   useEffect(() => { loadBookmarks(); }, [page, category]);
@@ -495,8 +523,18 @@ function Manager() {
           </ul>
         ) : (
         <>
+        {similarSeed && (
+          <div className="flex items-center justify-between px-1 py-2 mb-2 rounded-lg bg-cyan-500/10 border border-cyan-700/40 text-sm">
+            <span className="text-slate-200">
+              More like this — <b>{similarSeed.page_title || similarSeed.title || similarSeed.url}</b>
+              {similarRows.bookmarks.length > 0 && <span className="text-slate-400"> · {similarRows.bookmarks.length} neighbors (cosine)</span>}
+            </span>
+            <button onClick={clearSimilar} className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 hover:bg-slate-700">Clear</button>
+          </div>
+        )}
+        {similarMsg && <div className="mb-2 text-sm text-amber-300">{similarMsg}</div>}
         <ul className="divide-y divide-slate-800">
-          {data.bookmarks.map((b) => (
+          {(similarSeed ? similarRows.bookmarks : data.bookmarks).map((b, i) => (
             <li key={b.id} className="py-3">
               <a href={b.url} target="_blank" rel="noreferrer" className="text-cyan-300 font-semibold hover:underline">
                 {b.page_title || b.title || b.url}
@@ -506,6 +544,9 @@ function Manager() {
                 <p className="text-sm text-slate-400 mt-1">{b.short_description}</p>
               )}
               <div className="flex flex-wrap gap-1.5 mt-1.5 items-center">
+                {similarSeed && typeof similarRows.scores[i] === "number" && (
+                  <span className={chip} title="cosine similarity to the seed bookmark">cos {similarRows.scores[i].toFixed(3)}</span>
+                )}
                 {splitCSV(b.category).slice(0, 1).map((c) => (
                   <button key={c} className={chip} onClick={() => { setCategory(c); setPage(1); }}>{c}</button>
                 ))}
@@ -516,18 +557,30 @@ function Manager() {
                   className="text-[11px] text-amber-400/90 hover:underline ml-1">
                   {expandedId === b.id ? "▾ Highlights" : "▸ Highlights"}
                 </button>
+                <button onClick={() => showSimilar(b)} title="Find bookmarks with a similar embedding"
+                  className="text-[11px] text-cyan-400/90 hover:underline ml-1">
+                  More like this
+                </button>
               </div>
               {expandedId === b.id && <HighlightPanel bookmarkId={b.id} />}
             </li>
           ))}
-          {data.bookmarks.length === 0 && <li className="py-8 text-slate-500">No bookmarks match. Import a browser bookmark file to get started.</li>}
+          {(similarSeed ? similarRows.bookmarks : data.bookmarks).length === 0 && (
+            <li className="py-8 text-slate-500">
+              {similarSeed
+                ? (similarMsg ? "No neighbors to show." : "No similar bookmarks found.")
+                : "No bookmarks match. Import a browser bookmark file to get started."}
+            </li>
+          )}
         </ul>
 
+        {!similarSeed && (
         <div className="flex items-center gap-3 mt-4 text-sm text-slate-400">
           <button disabled={page <= 1} onClick={() => setPage(page - 1)} className="px-3 py-1.5 rounded bg-slate-800 border border-slate-700 disabled:opacity-40">← Prev</button>
           <span>Page {page} of {Math.max(1, data.pages)} · {data.total} bookmarks</span>
           <button disabled={page >= data.pages} onClick={() => setPage(page + 1)} className="px-3 py-1.5 rounded bg-slate-800 border border-slate-700 disabled:opacity-40">Next →</button>
         </div>
+        )}
         </>
         )}
       </section>

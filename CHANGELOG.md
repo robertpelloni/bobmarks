@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.7.9] - 2026-12-22 — "more like this" on the shipped manager surface
+### Fixed
+- **`GET /api/bookmarks/:id/similar` (v1.7.6) had no UI on the product surface.** It was only wired into the dual-HUDs, which are source-only (see v1.3.0 known condition and v1.7.8 note) — so the endpoint was live but unreachable for a user. Every bookmark row in the Standard manager now has a **More like this** action: it shows cosine neighbors over the stored embeddings in the same list, with a banner + Clear and a per-row cosine score. A seed without an embedding reports `no embedding yet` instead of pretending.
+
+### Verified (this pass)
+- Built bundle `index-Ds5YW9Ah.js` contains `More like this`, `/similar`, and the `no embedding` message (string read-back after build).
+- SPA read-back 1.7.9 (meta + title + assets `index-Ds5YW9Ah.js` / `index-CyLTtxe9.css`).
+
 ## [v1.7.8] - 2026-12-22 — smart lists (saved searches)
 ### Added
 - **`GET/POST/DELETE /api/smart-lists`** — named saved `(query, category)` filters. A smart list stays live: clicking it re-runs the stored filter against current bookmarks rather than freezing a snapshot of ids (Karakeep smart-list parity at the saved-search level; the auto-organize rule engine is a later rung). Duplicate names are a `409`, missing name a `400`, delete-unknown a `404` — no silent success. Empty query is valid (category-only list).
